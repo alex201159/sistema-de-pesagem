@@ -36,6 +36,11 @@ class SettingsKeys {
   /// configuração fixa por instalação, não escolhida a cada venda.
   static const String salesMode = 'sales_mode';
 
+  /// Impressora do cupom em papel contínuo (ver `SalesMode.cupom` e
+  /// `ReceiptPrinterService`): nome no Windows, fila CUPS no
+  /// macOS/Linux ou `/dev/usb/lpN`.
+  static const String receiptPrinterName = 'receipt_printer_name';
+
   /// Protocolo serial (baud/paridade/stop/data bits) usado pela
   /// balança, tanto no gateway BLE quanto no adaptador USB (ver
   /// escopo, item 10). Mantido em `app_settings` em vez de colunas na

@@ -25,18 +25,20 @@ class WindowsUsbPrinterService implements PrinterService {
   WindowsUsbPrinterService({
     required LabelRepository labelRepository,
     PrinterDriver driver = const TsplDriver(),
-  })  : _labelRepository = labelRepository,
-        _driver = driver;
+  }) : _labelRepository = labelRepository,
+       _driver = driver;
 
   final LabelRepository _labelRepository;
   final PrinterDriver _driver;
 
-  final _statusController = StreamController<PrinterConnectionStatus>.broadcast();
+  final _statusController =
+      StreamController<PrinterConnectionStatus>.broadcast();
   PrinterConnectionStatus _status = PrinterConnectionStatus.desconectada;
   String? _printerName;
 
   @override
-  Stream<PrinterConnectionStatus> get connectionStatusStream => _statusController.stream;
+  Stream<PrinterConnectionStatus> get connectionStatusStream =>
+      _statusController.stream;
 
   @override
   PrinterConnectionStatus get currentStatus => _status;
@@ -55,7 +57,15 @@ class WindowsUsbPrinterService implements PrinterService {
 
       final buffer = calloc<Uint8>(bufferSize);
       try {
-        final ok = EnumPrinters(flags, nullptr, 4, buffer, bufferSize, pcbNeeded, pcReturned);
+        final ok = EnumPrinters(
+          flags,
+          nullptr,
+          4,
+          buffer,
+          bufferSize,
+          pcbNeeded,
+          pcReturned,
+        );
         if (ok == 0) return const [];
 
         final infos = buffer.cast<PRINTER_INFO_4>();
@@ -106,22 +116,51 @@ class WindowsUsbPrinterService implements PrinterService {
       throw const PrinterNotConfiguredException();
     }
 
-    final label = await _labelRepository.getDefault() ?? LabelModel.builtInDefault();
+    final label =
+        await _labelRepository.getDefault() ?? LabelModel.builtInDefault();
     final bytes = _driver.render(label, data);
 
     final hPrinter = _openPrinter(printerName);
     if (hPrinter == null) {
       _setStatus(PrinterConnectionStatus.erro);
-      throw PrinterConnectionException('Impressora "$printerName" não encontrada no Windows.');
+      throw PrinterConnectionException(
+        'Impressora "$printerName" não encontrada no Windows.',
+      );
     }
 
     try {
       _sendRawBytes(hPrinter, bytes);
       _setStatus(PrinterConnectionStatus.conectada);
     } catch (e, st) {
-      AppLogger.e('Falha ao enviar etiqueta para a impressora USB (Windows)', e, st);
+      AppLogger.e(
+        'Falha ao enviar etiqueta para a impressora USB (Windows)',
+        e,
+        st,
+      );
       _setStatus(PrinterConnectionStatus.erro);
-      throw const PrinterConnectionException('Falha ao enviar a etiqueta para a impressora.');
+      throw const PrinterConnectionException(
+        'Falha ao enviar a etiqueta para a impressora.',
+      );
+    } finally {
+      ClosePrinter(hPrinter);
+    }
+  }
+
+  /// Envia [bytes] crus para a impressora Windows [printerName] — usado
+  /// pelo cupom em papel contínuo (ver `ReceiptPrinterService`).
+  static void sendRaw(
+    String printerName,
+    List<int> bytes, {
+    String title = 'Cupom de pesagem',
+  }) {
+    final hPrinter = _openPrinter(printerName);
+    if (hPrinter == null) {
+      throw PrinterConnectionException(
+        'Impressora "$printerName" não encontrada no Windows.',
+      );
+    }
+    try {
+      _sendRawBytes(hPrinter, bytes, title: title);
     } finally {
       ClosePrinter(hPrinter);
     }
@@ -131,7 +170,7 @@ class WindowsUsbPrinterService implements PrinterService {
   /// não existir/não puder ser aberta (desligada não impede abrir o
   /// handle — só o spooler do Windows já resolve isso na hora de
   /// entregar o trabalho — mas uma impressora desinstalada, sim).
-  int? _openPrinter(String name) {
+  static int? _openPrinter(String name) {
     final namePtr = name.toNativeUtf16();
     final defaults = calloc<PRINTER_DEFAULTS>();
     final phPrinter = calloc<IntPtr>();
@@ -154,9 +193,13 @@ class WindowsUsbPrinterService implements PrinterService {
   /// usando `datatype "RAW"` — o spooler do Windows repassa exatamente
   /// esses bytes para a impressora, sem reinterpretar/reformatar os
   /// comandos TSPL (ver [TsplDriver]).
-  void _sendRawBytes(int hPrinter, List<int> bytes) {
+  static void _sendRawBytes(
+    int hPrinter,
+    List<int> bytes, {
+    String title = 'Etiqueta de pesagem',
+  }) {
     final docInfo = calloc<DOC_INFO_1>();
-    final docNamePtr = 'Etiqueta de pesagem'.toNativeUtf16();
+    final docNamePtr = title.toNativeUtf16();
     final dataTypePtr = 'RAW'.toNativeUtf16();
     final buffer = calloc<Uint8>(bytes.length);
     final written = calloc<Uint32>();
@@ -167,17 +210,23 @@ class WindowsUsbPrinterService implements PrinterService {
 
       final jobId = StartDocPrinter(hPrinter, 1, docInfo);
       if (jobId == 0) {
-        throw const PrinterConnectionException('Falha ao iniciar o trabalho de impressão.');
+        throw const PrinterConnectionException(
+          'Falha ao iniciar o trabalho de impressão.',
+        );
       }
       try {
         if (StartPagePrinter(hPrinter) == 0) {
-          throw const PrinterConnectionException('Falha ao iniciar a página de impressão.');
+          throw const PrinterConnectionException(
+            'Falha ao iniciar a página de impressão.',
+          );
         }
         buffer.asTypedList(bytes.length).setAll(0, bytes);
         final ok = WritePrinter(hPrinter, buffer.cast(), bytes.length, written);
         EndPagePrinter(hPrinter);
         if (ok == 0 || written.value != bytes.length) {
-          throw const PrinterConnectionException('Falha ao enviar os dados para a impressora.');
+          throw const PrinterConnectionException(
+            'Falha ao enviar os dados para a impressora.',
+          );
         }
       } finally {
         EndDocPrinter(hPrinter);

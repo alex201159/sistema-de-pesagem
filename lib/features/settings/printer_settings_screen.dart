@@ -13,6 +13,7 @@ import '../../services/printer/bluetooth_thermal_printer_service.dart';
 import '../../services/printer/linux_usb_printer_service.dart';
 import '../../services/printer/printer_providers.dart';
 import '../../services/printer/printer_service.dart';
+import '../../services/printer/receipt_printer_service.dart';
 import '../../services/printer/windows_usb_printer_service.dart';
 import '../../widgets/status_indicator.dart';
 
@@ -22,7 +23,8 @@ class PrinterSettingsScreen extends ConsumerStatefulWidget {
   const PrinterSettingsScreen({super.key});
 
   @override
-  ConsumerState<PrinterSettingsScreen> createState() => _PrinterSettingsScreenState();
+  ConsumerState<PrinterSettingsScreen> createState() =>
+      _PrinterSettingsScreenState();
 }
 
 class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
@@ -36,7 +38,130 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
 
   /// Impressora USB sem Bluetooth: spooler no Windows, `/dev/usb/lp*`
   /// ou CUPS no Linux (Orange Pi).
-  static bool get _usesUsbPrinter => Platform.isWindows || Platform.isLinux;
+  static bool get _usesUsbPrinter =>
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+  /// Impressora do cupom em papel contínuo (ver `ReceiptPrinterService`).
+  String? _receiptPrinter;
+  List<String> _receiptCandidates = [];
+  bool _printingReceiptTest = false;
+  String? _receiptMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReceiptPrinter();
+  }
+
+  Future<void> _loadReceiptPrinter() async {
+    final name = await ref.read(receiptPrinterServiceProvider).printerName;
+    if (mounted) setState(() => _receiptPrinter = name);
+  }
+
+  Future<void> _refreshReceiptPrinters() async {
+    final printers = await ReceiptPrinterService.listPrinters();
+    if (mounted) {
+      setState(() {
+        _receiptCandidates = printers;
+        _receiptMessage = printers.isEmpty
+            ? 'Nenhuma impressora instalada encontrada.'
+            : null;
+      });
+    }
+  }
+
+  Future<void> _useReceiptPrinter(String name) async {
+    await ref.read(receiptPrinterServiceProvider).setPrinterName(name);
+    await ref
+        .read(auditRepositoryProvider)
+        .insert(
+          AuditLogModel(
+            dataHora: DateTime.now(),
+            tipo: AuditEventType.impressoraConectada,
+            descricao: 'Impressora de cupom: $name',
+          ),
+        );
+    if (mounted) setState(() => _receiptPrinter = name);
+  }
+
+  Future<void> _printReceiptTest() async {
+    setState(() {
+      _printingReceiptTest = true;
+      _receiptMessage = null;
+    });
+    try {
+      await ref.read(receiptPrinterServiceProvider).printTest();
+      if (mounted) setState(() => _receiptMessage = 'Teste de cupom enviado.');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _receiptMessage = 'Falha ao imprimir teste de cupom: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _printingReceiptTest = false);
+    }
+  }
+
+  Widget _buildReceiptSection(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: AppDimensions.spaceXl),
+        Text(
+          'IMPRESSORA DE CUPOM (PAPEL CONTÍNUO)',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: AppDimensions.spaceSm),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.receipt_long),
+            title: Text(_receiptPrinter ?? 'Nenhuma configurada'),
+            subtitle: const Text(
+              'Usada no modo de venda "Papel contínuo" (bobina 58 mm, ESC/POS).',
+            ),
+            trailing: FilledButton.icon(
+              icon: _printingReceiptTest
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.print),
+              label: const Text('TESTE'),
+              onPressed: _receiptPrinter == null || _printingReceiptTest
+                  ? null
+                  : _printReceiptTest,
+            ),
+          ),
+        ),
+        if (_receiptMessage != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              vertical: AppDimensions.spaceSm,
+            ),
+            child: Text(_receiptMessage!),
+          ),
+        const SizedBox(height: AppDimensions.spaceSm),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.search),
+          label: const Text('BUSCAR IMPRESSORAS PARA CUPOM'),
+          onPressed: _refreshReceiptPrinters,
+        ),
+        for (final name in _receiptCandidates)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.print),
+              title: Text(name),
+              trailing: name == _receiptPrinter
+                  ? const Chip(label: Text('EM USO'))
+                  : FilledButton(
+                      onPressed: () => _useReceiptPrinter(name),
+                      child: const Text('USAR PARA CUPOM'),
+                    ),
+            ),
+          ),
+      ],
+    );
+  }
 
   Future<void> _scanPaired() async {
     setState(() {
@@ -59,7 +184,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   }
 
   Future<void> _refreshUsbPrinters() async {
-    final printers = Platform.isLinux
+    final printers = Platform.isLinux || Platform.isMacOS
         ? await LinuxUsbPrinterService.listPrinters()
         : WindowsUsbPrinterService.listPrinters();
     if (mounted) setState(() => _usbPrinters = printers);
@@ -81,19 +206,27 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
         ultimaConexao: DateTime.now(),
       );
       final id = await ref.read(printerRepositoryProvider).save(printer);
-      await ref.read(printerRepositoryProvider).updateLastConnection(id, DateTime.now());
+      await ref
+          .read(printerRepositoryProvider)
+          .updateLastConnection(id, DateTime.now());
 
       final labelRepository = ref.read(labelRepositoryProvider);
-      final implementation = Platform.isLinux
+      final implementation = Platform.isLinux || Platform.isMacOS
           ? LinuxUsbPrinterService(labelRepository: labelRepository)
           : WindowsUsbPrinterService(labelRepository: labelRepository);
-      await ref.read(printerServiceProvider).useImplementation(implementation, printer);
+      await ref
+          .read(printerServiceProvider)
+          .useImplementation(implementation, printer);
 
-      await ref.read(auditRepositoryProvider).insert(AuditLogModel(
-            dataHora: DateTime.now(),
-            tipo: AuditEventType.impressoraConectada,
-            descricao: name,
-          ));
+      await ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: DateTime.now(),
+              tipo: AuditEventType.impressoraConectada,
+              descricao: name,
+            ),
+          );
     } catch (e, st) {
       AppLogger.e('Falha ao conectar na impressora USB configurada', e, st);
       if (mounted) setState(() => _error = 'Falha ao conectar: $e');
@@ -118,17 +251,26 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
         ultimaConexao: DateTime.now(),
       );
       final id = await ref.read(printerRepositoryProvider).save(printer);
-      await ref.read(printerRepositoryProvider).updateLastConnection(id, DateTime.now());
+      await ref
+          .read(printerRepositoryProvider)
+          .updateLastConnection(id, DateTime.now());
 
-      final implementation =
-          BluetoothThermalPrinterService(labelRepository: ref.read(labelRepositoryProvider));
-      await ref.read(printerServiceProvider).useImplementation(implementation, printer);
+      final implementation = BluetoothThermalPrinterService(
+        labelRepository: ref.read(labelRepositoryProvider),
+      );
+      await ref
+          .read(printerServiceProvider)
+          .useImplementation(implementation, printer);
 
-      await ref.read(auditRepositoryProvider).insert(AuditLogModel(
-            dataHora: DateTime.now(),
-            tipo: AuditEventType.impressoraConectada,
-            descricao: '${device.name} (${device.macAdress})',
-          ));
+      await ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: DateTime.now(),
+              tipo: AuditEventType.impressoraConectada,
+              descricao: '${device.name} (${device.macAdress})',
+            ),
+          );
     } catch (e, st) {
       AppLogger.e('Falha ao conectar na impressora configurada', e, st);
       if (mounted) setState(() => _error = 'Falha ao conectar: $e');
@@ -181,20 +323,30 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                   status.when(
                     data: (s) => StatusIndicator(
                       label: switch (s) {
-                        PrinterConnectionStatus.conectada => 'IMPRESSORA CONECTADA',
+                        PrinterConnectionStatus.conectada =>
+                          'IMPRESSORA CONECTADA',
                         PrinterConnectionStatus.conectando => 'CONECTANDO...',
                         PrinterConnectionStatus.erro => 'ERRO',
-                        PrinterConnectionStatus.desconectada => 'IMPRESSORA DESCONECTADA',
+                        PrinterConnectionStatus.desconectada =>
+                          'IMPRESSORA DESCONECTADA',
                       },
                       level: switch (s) {
                         PrinterConnectionStatus.conectada => StatusLevel.ok,
-                        PrinterConnectionStatus.conectando => StatusLevel.warning,
+                        PrinterConnectionStatus.conectando =>
+                          StatusLevel.warning,
                         PrinterConnectionStatus.erro => StatusLevel.error,
-                        PrinterConnectionStatus.desconectada => StatusLevel.error,
+                        PrinterConnectionStatus.desconectada =>
+                          StatusLevel.error,
                       },
                     ),
-                    loading: () => const StatusIndicator(label: '...', level: StatusLevel.info),
-                    error: (_, _) => const StatusIndicator(label: 'ERRO', level: StatusLevel.error),
+                    loading: () => const StatusIndicator(
+                      label: '...',
+                      level: StatusLevel.info,
+                    ),
+                    error: (_, _) => const StatusIndicator(
+                      label: 'ERRO',
+                      level: StatusLevel.error,
+                    ),
                   ),
                   const SizedBox(height: AppDimensions.spaceMd),
                   FilledButton.icon(
@@ -202,7 +354,10 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
                         : const Icon(Icons.print),
                     label: const Text('IMPRIMIR TESTE'),
@@ -214,7 +369,9 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
           ),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppDimensions.spaceSm),
+              padding: const EdgeInsets.symmetric(
+                vertical: AppDimensions.spaceSm,
+              ),
               child: Text(_error!, style: const TextStyle(color: Colors.red)),
             ),
           const SizedBox(height: AppDimensions.spaceLg),
@@ -227,13 +384,18 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
             const SizedBox(height: AppDimensions.spaceSm),
             if (_usbPrinters.isEmpty)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppDimensions.spaceSm),
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppDimensions.spaceSm,
+                ),
                 child: Text(
                   Platform.isLinux
                       ? 'Nenhuma impressora encontrada. Conecte a impressora USB, '
-                          'confira se /dev/usb/lp0 existe (sudo modprobe usblp) e busque novamente.'
+                            'confira se /dev/usb/lp0 existe (sudo modprobe usblp) e busque novamente.'
+                      : Platform.isMacOS
+                      ? 'Nenhuma impressora encontrada. Adicione a impressora em Ajustes do '
+                            'Sistema > Impressoras e busque novamente.'
                       : 'Nenhuma impressora encontrada. Instale a impressora no Windows '
-                          '(driver do fabricante) e busque novamente.',
+                            '(driver do fabricante) e busque novamente.',
                 ),
               )
             else
@@ -243,7 +405,9 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                     leading: const Icon(Icons.print),
                     title: Text(name),
                     trailing: FilledButton(
-                      onPressed: _connecting ? null : () => _connectUsbPrinter(name),
+                      onPressed: _connecting
+                          ? null
+                          : () => _connectUsbPrinter(name),
                       child: _connecting && _connectingEndereco == name
                           ? const SizedBox(
                               width: 16,
@@ -257,7 +421,11 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
           ] else ...[
             FilledButton.icon(
               icon: _loading
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : const Icon(Icons.bluetooth_searching),
               label: const Text('BUSCAR IMPRESSORAS PAREADAS'),
               onPressed: _loading ? null : _scanPaired,
@@ -271,7 +439,8 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                   subtitle: Text(device.macAdress),
                   trailing: FilledButton(
                     onPressed: _connecting ? null : () => _connect(device),
-                    child: _connecting && _connectingEndereco == device.macAdress
+                    child:
+                        _connecting && _connectingEndereco == device.macAdress
                         ? const SizedBox(
                             width: 16,
                             height: 16,
@@ -282,6 +451,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                 ),
               ),
           ],
+          if (ReceiptPrinterService.isSupported) _buildReceiptSection(context),
         ],
       ),
     );

@@ -33,21 +33,31 @@ class WeighingScreen extends ConsumerWidget {
         backgroundColor: AppColors.weighingBackground,
         foregroundColor: AppColors.textOnPrimary,
         surfaceTintColor: Colors.transparent,
-        title: const Text('Pesagem', style: TextStyle(fontWeight: FontWeight.w600)),
+        title: const Text(
+          'Pesagem',
+          style: TextStyle(fontWeight: FontWeight.w600),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: AppDimensions.spaceMd),
             child: TextButton.icon(
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.textOnPrimary,
-                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceMd),
+                textStyle: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimensions.spaceMd,
+                ),
               ),
               icon: const Icon(Icons.list_alt),
               label: const Text('PRODUTOS'),
               onPressed: () async {
                 final selected = await Navigator.of(context).push<ProductModel>(
-                  MaterialPageRoute(builder: (_) => const ProductsScreen(selectable: true)),
+                  MaterialPageRoute(
+                    builder: (_) => const ProductsScreen(selectable: true),
+                  ),
                 );
                 if (selected != null) controller.selectProduct(selected);
               },
@@ -81,7 +91,10 @@ class _PortraitBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Banners(state: state),
-          _ProductPanel(product: state.selectedProduct, onChange: controller.clearProduct),
+          _ProductPanel(
+            product: state.selectedProduct,
+            onChange: controller.clearProduct,
+          ),
           const SizedBox(height: AppDimensions.spaceMd),
           SizedBox(height: 300, child: _WeightDisplay(state: state)),
           const SizedBox(height: AppDimensions.spaceMd),
@@ -99,6 +112,14 @@ class _PortraitBody extends StatelessWidget {
           _Keypad(state: state, controller: controller, keySize: 120),
           const SizedBox(height: AppDimensions.spaceLg),
           _PrintButton(state: state, controller: controller),
+          if (state.modoCupom) ...[
+            const SizedBox(height: AppDimensions.spaceLg),
+            _ReceiptPanel(
+              state: state,
+              controller: controller,
+              listHeight: 260,
+            ),
+          ],
         ],
       ),
     );
@@ -123,7 +144,8 @@ class _LandscapeBody extends StatelessWidget {
     // também com um produto já selecionado: digitar o próximo código
     // direto (sem tocar em "TROCAR") precisa mostrar a lista. O teclado,
     // do outro lado, nunca se move.
-    final showResultsOverlay = !state.porUnidade && state.searchResults.isNotEmpty;
+    final showResultsOverlay =
+        !state.porUnidade && state.searchResults.isNotEmpty;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -153,6 +175,14 @@ class _LandscapeBody extends StatelessWidget {
                         Expanded(child: _WeightDisplay(state: state)),
                         const SizedBox(height: AppDimensions.spaceMd),
                         _PriceRow(state: state),
+                        if (state.modoCupom) ...[
+                          const SizedBox(height: AppDimensions.spaceMd),
+                          _ReceiptPanel(
+                            state: state,
+                            controller: controller,
+                            listHeight: 150,
+                          ),
+                        ],
                       ],
                     ),
                     if (showResultsOverlay)
@@ -189,7 +219,9 @@ class _LandscapeBody extends StatelessWidget {
                   // Busca e teclado ficam sempre disponíveis, mesmo com
                   // um produto já selecionado — permite já digitar o
                   // próximo código sem tocar em "TROCAR" antes.
-                  Expanded(child: _Keypad(state: state, controller: controller)),
+                  Expanded(
+                    child: _Keypad(state: state, controller: controller),
+                  ),
                   const SizedBox(height: AppDimensions.spaceMd),
                   _PrintButton(state: state, controller: controller),
                 ],
@@ -234,7 +266,15 @@ class _Banners extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (state.lastError != null) _ErrorBanner(message: state.lastError!),
-        if (state.lastPrinted != null) _LastPrintedBanner(weighing: state.lastPrinted!),
+        if (state.lastReceiptMessage != null)
+          _Banner(
+            icon: Icons.check_circle,
+            message: state.lastReceiptMessage!,
+            background: const Color(0xFFE6F4E8),
+            foreground: AppColors.statusOk,
+          )
+        else if (state.lastPrinted != null)
+          _LastPrintedBanner(weighing: state.lastPrinted!),
       ],
     );
   }
@@ -262,7 +302,11 @@ class _ProductPanel extends StatelessWidget {
         ),
         child: const Row(
           children: [
-            Icon(Icons.shopping_basket_outlined, color: AppColors.weighingSectionLabel, size: 36),
+            Icon(
+              Icons.shopping_basket_outlined,
+              color: AppColors.weighingSectionLabel,
+              size: 36,
+            ),
             SizedBox(width: AppDimensions.spaceMd),
             Expanded(
               child: Column(
@@ -280,7 +324,10 @@ class _ProductPanel extends StatelessWidget {
                   SizedBox(height: 4),
                   Text(
                     'Digite o código do produto no teclado',
-                    style: TextStyle(color: AppColors.weighingSectionLabel, fontSize: 16),
+                    style: TextStyle(
+                      color: AppColors.weighingSectionLabel,
+                      fontSize: 16,
+                    ),
                   ),
                 ],
               ),
@@ -334,7 +381,10 @@ class _ProductPanel extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   '${CurrencyUtils.format(product.preco)} / $unit',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 16),
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 16,
+                  ),
                 ),
               ],
             ),
@@ -345,7 +395,10 @@ class _ProductPanel extends StatelessWidget {
               minimumSize: const Size(0, 56),
               foregroundColor: AppColors.primary,
               side: const BorderSide(color: AppColors.primary, width: 1.5),
-              textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              textStyle: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             onPressed: onChange,
             icon: const Icon(Icons.swap_horiz),
@@ -384,14 +437,39 @@ class _WeightDisplay extends StatelessWidget {
       value = WeightUtils.format(state.weightKg, withUnit: false);
       unit = 'kg';
       (label, statusColor, statusIcon) = switch (state.scaleStatus) {
-        ScaleDisplayStatus.estavel => ('PESO ESTÁVEL', AppColors.statusOkOnDark, Icons.check_circle),
-        ScaleDisplayStatus.instavel => ('PESO INSTÁVEL', AppColors.statusWarningOnDark, Icons.sync),
-        ScaleDisplayStatus.conectando => ('CONECTANDO...', AppColors.statusWarningOnDark, Icons.sync),
-        ScaleDisplayStatus.conectada => ('AGUARDANDO PESO', AppColors.statusInfoOnDark, Icons.scale),
-        ScaleDisplayStatus.semBalanca => ('SEM BALANÇA', AppColors.statusErrorOnDark, Icons.link_off),
-        ScaleDisplayStatus.erro => ('ERRO NA BALANÇA', AppColors.statusErrorOnDark, Icons.error),
+        ScaleDisplayStatus.estavel => (
+          'PESO ESTÁVEL',
+          AppColors.statusOkOnDark,
+          Icons.check_circle,
+        ),
+        ScaleDisplayStatus.instavel => (
+          'PESO INSTÁVEL',
+          AppColors.statusWarningOnDark,
+          Icons.sync,
+        ),
+        ScaleDisplayStatus.conectando => (
+          'CONECTANDO...',
+          AppColors.statusWarningOnDark,
+          Icons.sync,
+        ),
+        ScaleDisplayStatus.conectada => (
+          'AGUARDANDO PESO',
+          AppColors.statusInfoOnDark,
+          Icons.scale,
+        ),
+        ScaleDisplayStatus.semBalanca => (
+          'SEM BALANÇA',
+          AppColors.statusErrorOnDark,
+          Icons.link_off,
+        ),
+        ScaleDisplayStatus.erro => (
+          'ERRO NA BALANÇA',
+          AppColors.statusErrorOnDark,
+          Icons.error,
+        ),
       };
-      dimmed = state.scaleStatus == ScaleDisplayStatus.semBalanca ||
+      dimmed =
+          state.scaleStatus == ScaleDisplayStatus.semBalanca ||
           state.scaleStatus == ScaleDisplayStatus.erro;
     }
 
@@ -422,7 +500,9 @@ class _WeightDisplay extends StatelessWidget {
             child: FittedBox(
               fit: BoxFit.contain,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceMd),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimensions.spaceMd,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
@@ -458,7 +538,11 @@ class _WeightDisplay extends StatelessWidget {
 }
 
 class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label, required this.color, required this.icon});
+  const _StatusPill({
+    required this.label,
+    required this.color,
+    required this.icon,
+  });
 
   final String label;
   final Color color;
@@ -605,7 +689,9 @@ class _InputField extends StatelessWidget {
         label: 'QUANTIDADE',
         icon: Icons.pin_outlined,
         child: Text(
-          state.quantidadeInput.isEmpty ? 'Digite a quantidade' : '${state.quantidadeInput} un',
+          state.quantidadeInput.isEmpty
+              ? 'Digite a quantidade'
+              : '${state.quantidadeInput} un',
           style: TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w700,
@@ -625,7 +711,11 @@ class _InputField extends StatelessWidget {
 }
 
 class _FieldFrame extends StatelessWidget {
-  const _FieldFrame({required this.label, required this.icon, required this.child});
+  const _FieldFrame({
+    required this.label,
+    required this.icon,
+    required this.child,
+  });
 
   final String label;
   final IconData icon;
@@ -640,7 +730,9 @@ class _FieldFrame extends StatelessWidget {
         const SizedBox(height: AppDimensions.spaceSm),
         Container(
           height: 72,
-          padding: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceMd),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDimensions.spaceMd,
+          ),
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
@@ -816,12 +908,15 @@ class _SearchResultsList extends StatelessWidget {
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: results.length,
-                separatorBuilder: (_, _) => const Divider(height: 1, indent: AppDimensions.spaceLg),
+                separatorBuilder: (_, _) =>
+                    const Divider(height: 1, indent: AppDimensions.spaceLg),
                 itemBuilder: (context, index) {
                   final product = results[index];
                   return ListTile(
                     minTileHeight: 64,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceLg),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppDimensions.spaceLg,
+                    ),
                     leading: SizedBox(
                       width: 72,
                       child: Text(
@@ -837,11 +932,17 @@ class _SearchResultsList extends StatelessWidget {
                       product.descricao,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     trailing: Text(
                       CurrencyUtils.format(product.preco),
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     onTap: () => onSelect(product),
                   );
@@ -864,6 +965,7 @@ class _PrintButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isComanda = state.precisaComanda;
+    final isCupom = state.modoCupom;
     // No modo comanda, o número/funcionário(s) são pedidos no popup ao
     // confirmar — não bloqueiam o botão antecipadamente, só o
     // peso/quantidade prontos (mesma condição do modo etiqueta).
@@ -873,32 +975,57 @@ class _PrintButton extends StatelessWidget {
       height: AppDimensions.buttonHeightPrimary,
       child: ElevatedButton.icon(
         onPressed: canConfirm
-            ? () => isComanda ? _openComandaDialog(context) : controller.confirmPrint()
+            ? () {
+                if (isComanda) {
+                  _openComandaDialog(context);
+                } else if (isCupom) {
+                  controller.addToReceipt();
+                } else {
+                  controller.confirmPrint();
+                }
+              }
             : null,
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.weighingAction,
           foregroundColor: AppColors.textOnPrimary,
-          textStyle: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: 0.5),
+          textStyle: const TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.5,
+          ),
           iconSize: 30,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
           ),
           // Sólido e discreto quando desligado: o cinza translúcido
           // padrão do Material 3 some sobre o fundo escuro desta tela.
-          disabledBackgroundColor: AppColors.textOnPrimary.withValues(alpha: 0.08),
-          disabledForegroundColor: AppColors.textOnPrimary.withValues(alpha: 0.35),
+          disabledBackgroundColor: AppColors.textOnPrimary.withValues(
+            alpha: 0.08,
+          ),
+          disabledForegroundColor: AppColors.textOnPrimary.withValues(
+            alpha: 0.35,
+          ),
         ),
         icon: state.isPrinting
             ? const SizedBox(
                 width: 24,
                 height: 24,
-                child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white),
+                child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  color: Colors.white,
+                ),
               )
-            : Icon(isComanda ? Icons.receipt_long : Icons.print),
+            : Icon(
+                isComanda
+                    ? Icons.receipt_long
+                    : (isCupom ? Icons.add_shopping_cart : Icons.print),
+              ),
         label: Text(
           state.isPrinting
               ? (isComanda ? 'REGISTRANDO...' : 'IMPRIMINDO...')
-              : (isComanda ? 'REGISTRAR COMANDA' : 'IMPRIMIR ETIQUETA'),
+              : (isComanda
+                    ? 'REGISTRAR COMANDA'
+                    : (isCupom ? 'ADICIONAR AO CUPOM' : 'IMPRIMIR ETIQUETA')),
         ),
       ),
     );
@@ -943,7 +1070,9 @@ class _ComandaDialogState extends ConsumerState<_ComandaDialog> {
   }
 
   bool get _canConfirm =>
-      !_submitting && _comandaController.text.trim().isNotEmpty && _selectedIds.isNotEmpty;
+      !_submitting &&
+      _comandaController.text.trim().isNotEmpty &&
+      _selectedIds.isNotEmpty;
 
   Future<void> _confirm() async {
     if (!_canConfirm) return;
@@ -989,7 +1118,10 @@ class _ComandaDialogState extends ConsumerState<_ComandaDialog> {
               onSubmitted: (_) => _confirm(),
             ),
             const SizedBox(height: AppDimensions.spaceMd),
-            Text('FUNCIONÁRIO(S)', style: Theme.of(context).textTheme.bodySmall),
+            Text(
+              'FUNCIONÁRIO(S)',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
             const SizedBox(height: AppDimensions.spaceSm),
             if (employees.isEmpty)
               const Text('Nenhum funcionário ativo cadastrado.')
@@ -1107,7 +1239,166 @@ class _Banner extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: TextStyle(color: foreground, fontSize: 16, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                color: foreground,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Cupom em andamento no modo papel contínuo: produtos já adicionados
+/// (cada um sai com o seu código de barras), quantidade, total e o
+/// botão que imprime tudo de uma vez.
+class _ReceiptPanel extends StatelessWidget {
+  const _ReceiptPanel({
+    required this.state,
+    required this.controller,
+    required this.listHeight,
+  });
+
+  final WeighingState state;
+  final WeighingController controller;
+  final double listHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = state.receiptItems;
+    const textStyle = TextStyle(color: AppColors.textOnPrimary, fontSize: 16);
+
+    return Container(
+      padding: const EdgeInsets.all(AppDimensions.spaceMd),
+      decoration: BoxDecoration(
+        color: AppColors.weighingPanel,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+        border: Border.all(color: AppColors.weighingPanelBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: _SectionLabel('CUPOM (PAPEL CONTÍNUO)')),
+              if (items.isNotEmpty)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.statusErrorOnDark,
+                  ),
+                  onPressed: state.isPrinting ? null : controller.clearReceipt,
+                  child: const Text('LIMPAR'),
+                ),
+            ],
+          ),
+          SizedBox(
+            height: listHeight,
+            child: items.isEmpty
+                ? const Center(
+                    child: Text(
+                      'Pese e adicione os produtos ao cupom.',
+                      style: TextStyle(
+                        color: AppColors.weighingSectionLabel,
+                        fontSize: 16,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) => const Divider(
+                      height: 1,
+                      color: AppColors.weighingPanelBorder,
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      return Row(
+                        children: [
+                          SizedBox(
+                            width: 32,
+                            child: Text('${index + 1}.', style: textStyle),
+                          ),
+                          Expanded(
+                            child: Text(
+                              item.descricao,
+                              style: textStyle.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(item.quantidadeFormatada, style: textStyle),
+                          const SizedBox(width: AppDimensions.spaceMd),
+                          Text(
+                            CurrencyUtils.format(item.total),
+                            style: textStyle,
+                          ),
+                          IconButton(
+                            tooltip: 'Remover',
+                            color: AppColors.statusErrorOnDark,
+                            icon: const Icon(Icons.close),
+                            onPressed: state.isPrinting
+                                ? null
+                                : () => controller.removeReceiptItem(index),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+          ),
+          const Divider(color: AppColors.weighingPanelBorder),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'QTD. PRODUTOS: ${items.length}',
+                  style: textStyle.copyWith(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                'TOTAL: ${CurrencyUtils.format(state.receiptTotal)}',
+                style: textStyle.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppDimensions.spaceMd),
+          SizedBox(
+            height: 64,
+            child: ElevatedButton.icon(
+              onPressed: state.canFinalizeReceipt
+                  ? controller.finalizeReceipt
+                  : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.statusInfo,
+                foregroundColor: AppColors.textOnPrimary,
+                textStyle: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                ),
+                disabledBackgroundColor: AppColors.textOnPrimary.withValues(
+                  alpha: 0.08,
+                ),
+                disabledForegroundColor: AppColors.textOnPrimary.withValues(
+                  alpha: 0.35,
+                ),
+              ),
+              icon: const Icon(Icons.receipt_long),
+              label: Text(
+                state.isPrinting
+                    ? 'IMPRIMINDO...'
+                    : 'FINALIZAR E IMPRIMIR CUPOM',
+              ),
             ),
           ),
         ],

@@ -14,7 +14,8 @@ class SystemSettingsScreen extends ConsumerStatefulWidget {
   const SystemSettingsScreen({super.key});
 
   @override
-  ConsumerState<SystemSettingsScreen> createState() => _SystemSettingsScreenState();
+  ConsumerState<SystemSettingsScreen> createState() =>
+      _SystemSettingsScreenState();
 }
 
 class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
@@ -31,8 +32,10 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
 
   Future<void> _load() async {
     final settings = ref.read(settingsRepositoryProvider);
-    final totemEnabled = await settings.getBool(SettingsKeys.totemModeEnabled) ?? false;
-    final orientation = await settings.getString(SettingsKeys.screenOrientation) ?? 'auto';
+    final totemEnabled =
+        await settings.getBool(SettingsKeys.totemModeEnabled) ?? false;
+    final orientation =
+        await settings.getString(SettingsKeys.screenOrientation) ?? 'auto';
     final salesMode = await settings.getSalesMode();
     if (!mounted) return;
     setState(() {
@@ -48,7 +51,10 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
     await settings.setBool(SettingsKeys.totemModeEnabled, _totemModeEnabled);
     await settings.setString(SettingsKeys.screenOrientation, _orientation);
     await settings.setSalesMode(_salesMode);
-    await TotemModeService.apply(totemEnabled: _totemModeEnabled, orientation: _orientation);
+    await TotemModeService.apply(
+      totemEnabled: _totemModeEnabled,
+      orientation: _orientation,
+    );
   }
 
   @override
@@ -75,7 +81,10 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
             },
           ),
           const SizedBox(height: AppDimensions.spaceLg),
-          Text('ORIENTAÇÃO DA TELA', style: Theme.of(context).textTheme.bodySmall),
+          Text(
+            'ORIENTAÇÃO DA TELA',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           RadioGroup<String>(
             groupValue: _orientation,
             onChanged: (v) async {
@@ -103,7 +112,9 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
                 RadioListTile(
                   value: SalesMode.etiqueta,
                   title: Text('Imprimir etiqueta'),
-                  subtitle: Text('Fluxo padrão: pesa e imprime a etiqueta com código de barras.'),
+                  subtitle: Text(
+                    'Fluxo padrão: pesa e imprime a etiqueta com código de barras.',
+                  ),
                 ),
                 RadioListTile(
                   value: SalesMode.comanda,
@@ -111,6 +122,16 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
                   subtitle: Text(
                     'Registra o número da comanda e o(s) funcionário(s) da venda, '
                     'sem enviar para a impressora.',
+                  ),
+                ),
+                RadioListTile(
+                  value: SalesMode.cupom,
+                  title: Text('Papel contínuo (cupom)'),
+                  subtitle: Text(
+                    'Pesa vários produtos e imprime um único cupom na impressora de '
+                    'bobina, cada produto com o seu código de barras e a quantidade '
+                    'de produtos no final. Configure a impressora de cupom em '
+                    'Configurações > Impressora.',
                   ),
                 ),
               ],
@@ -123,9 +144,9 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
               title: const Text('Auditoria'),
               subtitle: const Text('Eventos importantes do sistema'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const AuditLogScreen()),
-              ),
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const AuditLogScreen())),
             ),
           ),
         ],

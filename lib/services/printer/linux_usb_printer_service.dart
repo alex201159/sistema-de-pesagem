@@ -27,20 +27,22 @@ class LinuxUsbPrinterService implements PrinterService {
   LinuxUsbPrinterService({
     required LabelRepository labelRepository,
     PrinterDriver driver = const TsplDriver(),
-  })  : _labelRepository = labelRepository,
-        _driver = driver;
+  }) : _labelRepository = labelRepository,
+       _driver = driver;
 
   static const _writeTimeout = Duration(seconds: 15);
 
   final LabelRepository _labelRepository;
   final PrinterDriver _driver;
 
-  final _statusController = StreamController<PrinterConnectionStatus>.broadcast();
+  final _statusController =
+      StreamController<PrinterConnectionStatus>.broadcast();
   PrinterConnectionStatus _status = PrinterConnectionStatus.desconectada;
   String? _address;
 
   @override
-  Stream<PrinterConnectionStatus> get connectionStatusStream => _statusController.stream;
+  Stream<PrinterConnectionStatus> get connectionStatusStream =>
+      _statusController.stream;
 
   @override
   PrinterConnectionStatus get currentStatus => _status;
@@ -71,7 +73,9 @@ class LinuxUsbPrinterService implements PrinterService {
 
   static Future<List<String>> _listCupsQueues() async {
     try {
-      final result = await Process.run('lpstat', ['-e']).timeout(const Duration(seconds: 5));
+      final result = await Process.run('lpstat', [
+        '-e',
+      ]).timeout(const Duration(seconds: 5));
       if (result.exitCode != 0) return const [];
       return result.stdout
           .toString()
@@ -98,7 +102,9 @@ class LinuxUsbPrinterService implements PrinterService {
           );
         }
       } else if (!(await _listCupsQueues()).contains(address)) {
-        throw PrinterConnectionException('Fila de impressão "$address" não encontrada no CUPS.');
+        throw PrinterConnectionException(
+          'Fila de impressão "$address" não encontrada no CUPS.',
+        );
       }
 
       _address = address;
@@ -123,26 +129,44 @@ class LinuxUsbPrinterService implements PrinterService {
       throw const PrinterNotConfiguredException();
     }
 
-    final label = await _labelRepository.getDefault() ?? LabelModel.builtInDefault();
+    final label =
+        await _labelRepository.getDefault() ?? LabelModel.builtInDefault();
     final bytes = _driver.render(label, data);
 
     try {
-      await _sendRawBytes(address, bytes);
+      await sendRaw(address, bytes);
       _setStatus(PrinterConnectionStatus.conectada);
     } on PrinterException {
       _setStatus(PrinterConnectionStatus.erro);
       rethrow;
     } catch (e, st) {
-      AppLogger.e('Falha ao enviar etiqueta para a impressora USB (Linux)', e, st);
+      AppLogger.e(
+        'Falha ao enviar etiqueta para a impressora USB (Linux)',
+        e,
+        st,
+      );
       _setStatus(PrinterConnectionStatus.erro);
-      throw const PrinterConnectionException('Falha ao enviar a etiqueta para a impressora.');
+      throw const PrinterConnectionException(
+        'Falha ao enviar a etiqueta para a impressora.',
+      );
     }
   }
 
-  Future<void> _sendRawBytes(String address, List<int> bytes) async {
+  /// Envia [bytes] crus para [address] (`/dev/usb/lpN` ou fila CUPS).
+  /// Também usado no macOS, que tem CUPS, e pelo cupom em papel
+  /// contínuo (ver `ReceiptPrinterService`).
+  static Future<void> sendRaw(
+    String address,
+    List<int> bytes, {
+    String title = 'Etiqueta de pesagem',
+  }) async {
     final process = _isDevicePath(address)
-        ? await Process.start('dd', ['of=$address', 'conv=notrunc', 'status=none'])
-        : await Process.start('lp', ['-d', address, '-o', 'raw', '-t', 'Etiqueta de pesagem']);
+        ? await Process.start('dd', [
+            'of=$address',
+            'conv=notrunc',
+            'status=none',
+          ])
+        : await Process.start('lp', ['-d', address, '-o', 'raw', '-t', title]);
 
     final stderr = StringBuffer();
     final stderrDone = process.stderr
@@ -153,12 +177,15 @@ class LinuxUsbPrinterService implements PrinterService {
     process.stdin.add(bytes);
     await process.stdin.close();
 
-    final exitCode = await process.exitCode.timeout(_writeTimeout, onTimeout: () {
-      process.kill(ProcessSignal.sigkill);
-      throw const PrinterConnectionException(
-        'A impressora não respondeu — verifique se está ligada e com etiquetas.',
-      );
-    });
+    final exitCode = await process.exitCode.timeout(
+      _writeTimeout,
+      onTimeout: () {
+        process.kill(ProcessSignal.sigkill);
+        throw const PrinterConnectionException(
+          'A impressora não respondeu — verifique se está ligada e com etiquetas.',
+        );
+      },
+    );
     await stderrDone;
 
     if (exitCode != 0) {
@@ -169,7 +196,9 @@ class LinuxUsbPrinterService implements PrinterService {
           '(sudo usermod -aG lp \$USER) e reinicie a sessão.',
         );
       }
-      throw PrinterConnectionException('Falha ao enviar os dados para a impressora: $detail');
+      throw PrinterConnectionException(
+        'Falha ao enviar os dados para a impressora: $detail',
+      );
     }
   }
 

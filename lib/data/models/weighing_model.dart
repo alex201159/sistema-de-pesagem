@@ -32,7 +32,12 @@ enum PrintStatus {
 /// não usam impressora — configuração fixa por instalação.
 enum SalesMode {
   etiqueta,
-  comanda;
+  comanda,
+
+  /// Papel contínuo: vários produtos num único cupom, cada um com o
+  /// seu código de barras, e a quantidade de produtos no final (ver
+  /// `ReceiptPrinterService`).
+  cupom;
 
   static SalesMode fromName(String name) =>
       SalesMode.values.firstWhere((e) => e.name == name, orElse: () => SalesMode.etiqueta);

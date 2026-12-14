@@ -61,6 +61,9 @@ dependencies:
 
   # Renderização visual do código de barras (ver escopo, item 21)
   barcode_widget: ^2.0.4
+  # Gera as barras do código de barras como imagem no cupom ESC/POS
+  # (ver EscPosReceiptDriver).
+  barcode: ^2.2.9
   flutter_blue_plus: ^1.31.8
   print_bluetooth_thermal: ^1.2.1
   permission_handler: ^11.3.1

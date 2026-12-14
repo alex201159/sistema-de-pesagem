@@ -18,9 +18,11 @@ import '../../data/repositories/repository_providers.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/weighing_repository.dart';
 import '../../services/barcode/barcode_service.dart';
+import '../../services/printer/drivers/escpos_receipt_driver.dart';
 import '../../services/printer/print_queue_service.dart';
 import '../../services/printer/printer_providers.dart';
 import '../../services/printer/printer_service.dart';
+import '../../services/printer/receipt_printer_service.dart';
 import '../../services/scale/scale_providers.dart';
 import '../../services/scale/scale_service.dart';
 import '../../services/scale/weight_stability_service.dart';
@@ -29,7 +31,14 @@ import '../labels/barcode_settings_controller.dart';
 /// Estado de exibição da balança na tela principal
 /// (ver escopo, item 11): SEM BALANÇA, CONECTANDO, CONECTADA,
 /// PESO INSTÁVEL, PESO ESTÁVEL, ERRO.
-enum ScaleDisplayStatus { semBalanca, conectando, conectada, instavel, estavel, erro }
+enum ScaleDisplayStatus {
+  semBalanca,
+  conectando,
+  conectada,
+  instavel,
+  estavel,
+  erro,
+}
 
 class WeighingState {
   final String codeInput;
@@ -65,6 +74,13 @@ class WeighingState {
   /// vai ter mais de um funcionário por comanda").
   final Set<int> selectedEmployeeIds;
 
+  /// Produtos já adicionados ao cupom em andamento (só no modo
+  /// `SalesMode.cupom`) — impressos juntos ao finalizar.
+  final List<ReceiptItem> receiptItems;
+
+  /// Mensagem de sucesso do último cupom impresso.
+  final String? lastReceiptMessage;
+
   const WeighingState({
     this.codeInput = '',
     this.searchResults = const [],
@@ -79,7 +95,18 @@ class WeighingState {
     this.comandaNumero = '',
     this.employees = const [],
     this.selectedEmployeeIds = const {},
+    this.receiptItems = const [],
+    this.lastReceiptMessage,
   });
+
+  /// `true` no modo papel contínuo: confirmar o produto o adiciona ao
+  /// cupom em vez de imprimir uma etiqueta.
+  bool get modoCupom => salesMode == SalesMode.cupom;
+
+  double get receiptTotal => receiptItems.fold(0, (sum, i) => sum + i.total);
+
+  bool get canFinalizeReceipt =>
+      modoCupom && receiptItems.isNotEmpty && !isPrinting;
 
   /// `true` quando o totem está configurado para vendas por comanda
   /// (sem impressão) em vez do fluxo padrão de etiqueta.
@@ -88,9 +115,11 @@ class WeighingState {
   /// `true` quando o produto selecionado é vendido por unidade (ex.:
   /// um bolo inteiro) em vez de por peso/kg — nesse caso a tela pede
   /// quantidade pelo teclado em vez de aguardar a balança.
-  bool get porUnidade => selectedProduct?.unidade == AppConstants.defaultUnitUnit;
+  bool get porUnidade =>
+      selectedProduct?.unidade == AppConstants.defaultUnitUnit;
 
-  double get quantidade => double.tryParse(quantidadeInput.replaceAll(',', '.')) ?? 0;
+  double get quantidade =>
+      double.tryParse(quantidadeInput.replaceAll(',', '.')) ?? 0;
 
   /// Valor usado para calcular o total e para registrar/imprimir a
   /// operação: quantidade digitada quando por unidade, peso da
@@ -99,13 +128,17 @@ class WeighingState {
 
   double get total => selectedProduct == null
       ? 0
-      : CurrencyUtils.calculateTotal(weightKg: valorOperacao, pricePerKg: selectedProduct!.preco);
+      : CurrencyUtils.calculateTotal(
+          weightKg: valorOperacao,
+          pricePerKg: selectedProduct!.preco,
+        );
 
   /// Peso/quantidade prontos para fechar a venda, independentemente do
   /// modo (impressão ou comanda) — compartilhado por [canPrint] e
   /// [canRegisterComanda].
-  bool get _valorPronto =>
-      porUnidade ? quantidade > 0 : (weightKg > 0 && scaleStatus == ScaleDisplayStatus.estavel);
+  bool get _valorPronto => porUnidade
+      ? quantidade > 0
+      : (weightKg > 0 && scaleStatus == ScaleDisplayStatus.estavel);
 
   bool get canPrint => selectedProduct != null && !isPrinting && _valorPronto;
 
@@ -135,11 +168,16 @@ class WeighingState {
     String? comandaNumero,
     List<EmployeeModel>? employees,
     Set<int>? selectedEmployeeIds,
+    List<ReceiptItem>? receiptItems,
+    String? lastReceiptMessage,
+    bool clearLastReceiptMessage = false,
   }) {
     return WeighingState(
       codeInput: codeInput ?? this.codeInput,
       searchResults: searchResults ?? this.searchResults,
-      selectedProduct: clearSelectedProduct ? null : (selectedProduct ?? this.selectedProduct),
+      selectedProduct: clearSelectedProduct
+          ? null
+          : (selectedProduct ?? this.selectedProduct),
       weightKg: weightKg ?? this.weightKg,
       scaleStatus: scaleStatus ?? this.scaleStatus,
       quantidadeInput: quantidadeInput ?? this.quantidadeInput,
@@ -150,6 +188,10 @@ class WeighingState {
       comandaNumero: comandaNumero ?? this.comandaNumero,
       employees: employees ?? this.employees,
       selectedEmployeeIds: selectedEmployeeIds ?? this.selectedEmployeeIds,
+      receiptItems: receiptItems ?? this.receiptItems,
+      lastReceiptMessage: clearLastReceiptMessage
+          ? null
+          : (lastReceiptMessage ?? this.lastReceiptMessage),
     );
   }
 }
@@ -181,18 +223,22 @@ class WeighingController extends StateNotifier<WeighingState> {
     required SettingsRepository settingsRepository,
     required EmployeeRepository employeeRepository,
     required Ref ref,
-  })  : _scaleService = scaleService,
-        _stabilityService = stabilityService,
-        _productRepository = productRepository,
-        _weighingRepository = weighingRepository,
-        _printQueueService = printQueueService,
-        _barcodeService = barcodeService,
-        _settingsRepository = settingsRepository,
-        _employeeRepository = employeeRepository,
-        _ref = ref,
-        super(WeighingState(scaleStatus: _mapConnStatus(scaleService.currentStatus))) {
+  }) : _scaleService = scaleService,
+       _stabilityService = stabilityService,
+       _productRepository = productRepository,
+       _weighingRepository = weighingRepository,
+       _printQueueService = printQueueService,
+       _barcodeService = barcodeService,
+       _settingsRepository = settingsRepository,
+       _employeeRepository = employeeRepository,
+       _ref = ref,
+       super(
+         WeighingState(scaleStatus: _mapConnStatus(scaleService.currentStatus)),
+       ) {
     _weightSub = _scaleService.weightStream.listen(_onWeightReading);
-    _statusSub = _scaleService.connectionStatusStream.listen(_onConnectionStatus);
+    _statusSub = _scaleService.connectionStatusStream.listen(
+      _onConnectionStatus,
+    );
     _loadSalesConfig();
   }
 
@@ -205,7 +251,8 @@ class WeighingController extends StateNotifier<WeighingState> {
     state = state.copyWith(salesMode: salesMode, employees: employees);
   }
 
-  static ScaleDisplayStatus _mapConnStatus(ScaleConnectionStatus status) => switch (status) {
+  static ScaleDisplayStatus _mapConnStatus(ScaleConnectionStatus status) =>
+      switch (status) {
         ScaleConnectionStatus.semBalanca => ScaleDisplayStatus.semBalanca,
         ScaleConnectionStatus.conectando => ScaleDisplayStatus.conectando,
         ScaleConnectionStatus.conectada => ScaleDisplayStatus.conectada,
@@ -225,7 +272,9 @@ class WeighingController extends StateNotifier<WeighingState> {
     final result = _stabilityService.evaluate(reading.kg);
     state = state.copyWith(
       weightKg: result.kg,
-      scaleStatus: result.stable ? ScaleDisplayStatus.estavel : ScaleDisplayStatus.instavel,
+      scaleStatus: result.stable
+          ? ScaleDisplayStatus.estavel
+          : ScaleDisplayStatus.instavel,
     );
   }
 
@@ -255,7 +304,10 @@ class WeighingController extends StateNotifier<WeighingState> {
   /// reaproveitado para isso, ligado a estes métodos em vez dos de
   /// código enquanto houver um produto por unidade selecionado.
   void appendQuantityDigit(String digit) {
-    state = state.copyWith(quantidadeInput: state.quantidadeInput + digit, clearLastError: true);
+    state = state.copyWith(
+      quantidadeInput: state.quantidadeInput + digit,
+      clearLastError: true,
+    );
   }
 
   void clearQuantityInput() {
@@ -308,14 +360,152 @@ class WeighingController extends StateNotifier<WeighingState> {
   /// mais de um pode ser selecionado quando a comanda foi atendida por
   /// mais de um funcionário.
   void setSelectedEmployees(Set<int> employeeIds) {
-    state = state.copyWith(selectedEmployeeIds: employeeIds, clearLastError: true);
+    state = state.copyWith(
+      selectedEmployeeIds: employeeIds,
+      clearLastError: true,
+    );
   }
 
   /// Confirma a venda com o método adequado ao modo configurado (ver
   /// [WeighingState.salesMode]): imprime a etiqueta ou registra a
   /// venda por comanda.
-  Future<void> confirmSale() =>
-      state.precisaComanda ? confirmComanda() : confirmPrint();
+  Future<void> confirmSale() async {
+    if (state.precisaComanda) return confirmComanda();
+    if (state.modoCupom) return addToReceipt();
+    return confirmPrint();
+  }
+
+  BarcodeInput _barcodeInput(
+    ProductModel product,
+    double valor,
+    double total,
+  ) => BarcodeInput(
+    productCode: product.codigo,
+    pricePerKg: product.preco,
+    total: total,
+    weightKg: valor,
+    porUnidade: state.porUnidade,
+    importedBarcode: product.codigoBarras,
+  );
+
+  /// Modo papel contínuo: adiciona o produto pesado ao cupom em
+  /// andamento (com o seu código de barras) e libera a tela para o
+  /// próximo produto. Nada é impresso até [finalizeReceipt].
+  void addToReceipt() {
+    final product = state.selectedProduct;
+    if (product == null || !state.canPrint) return;
+
+    final total = state.total;
+    final valor = state.valorOperacao;
+    final barcode = _barcodeService.build(
+      _ref.read(barcodeConfigProvider),
+      _barcodeInput(product, valor, total),
+    );
+    final item = ReceiptItem(
+      produtoId: product.id!,
+      codigo: product.codigo,
+      descricao: product.descricao,
+      peso: valor,
+      precoKg: product.preco,
+      total: total,
+      codigoBarras: barcode,
+      porUnidade: state.porUnidade,
+    );
+
+    _stabilityService.reset();
+    state = state.copyWith(
+      receiptItems: [...state.receiptItems, item],
+      clearSelectedProduct: true,
+      quantidadeInput: '',
+      clearLastError: true,
+      clearLastReceiptMessage: true,
+    );
+  }
+
+  void removeReceiptItem(int index) {
+    if (index < 0 || index >= state.receiptItems.length) return;
+    final items = [...state.receiptItems]..removeAt(index);
+    state = state.copyWith(receiptItems: items, clearLastError: true);
+  }
+
+  void clearReceipt() {
+    state = state.copyWith(receiptItems: const [], clearLastError: true);
+  }
+
+  /// Imprime o cupom com todos os produtos adicionados e, só depois
+  /// da impressão, registra cada produto no histórico (mesma regra do
+  /// modo etiqueta: nunca registrar o que não foi impresso).
+  Future<void> finalizeReceipt() async {
+    if (!state.canFinalizeReceipt) return;
+    final items = state.receiptItems;
+    final receiptPrinter = _ref.read(receiptPrinterServiceProvider);
+
+    state = state.copyWith(isPrinting: true, clearLastError: true);
+    try {
+      final now = DateTime.now();
+      await receiptPrinter.printReceipt(
+        ReceiptData(itens: items, dataHora: now),
+      );
+
+      final printerName =
+          await receiptPrinter.printerName ?? 'Impressora de cupom';
+      for (final item in items) {
+        await _weighingRepository.insert(
+          WeighingModel(
+            uuid: const Uuid().v4(),
+            dataHora: now,
+            produtoId: item.produtoId,
+            codigo: item.codigo,
+            descricao: item.descricao,
+            peso: item.peso,
+            precoKg: item.precoKg,
+            valorTotal: item.total,
+            codigoBarras: item.codigoBarras,
+            impressora: printerName,
+            layoutEtiqueta: 'cupom',
+            statusImpressao: PrintStatus.impresso,
+            quantidadeImpressoes: 1,
+          ),
+        );
+      }
+      final total = items.fold<double>(0, (sum, i) => sum + i.total);
+      await _ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: now,
+              tipo: AuditEventType.impressaoRealizada,
+              descricao:
+                  'Cupom · ${items.length} produto(s) · ${CurrencyUtils.format(total)}',
+              detalhes: items.map((i) => i.codigoBarras).join(', '),
+            ),
+          );
+
+      state = state.copyWith(
+        isPrinting: false,
+        receiptItems: const [],
+        lastReceiptMessage:
+            'Cupom impresso: ${items.length} produto(s) · ${CurrencyUtils.format(total)}.',
+      );
+    } catch (e, st) {
+      AppLogger.e('Falha ao imprimir cupom', e, st);
+      state = state.copyWith(
+        isPrinting: false,
+        lastError: 'Falha ao imprimir cupom: $e',
+      );
+      await _ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: DateTime.now(),
+              tipo: AuditEventType.falhaImpressao,
+              descricao:
+                  'Falha ao imprimir cupom com ${items.length} produto(s)',
+              detalhes: e.toString(),
+            ),
+          );
+    }
+  }
 
   /// Registra a venda por comanda: sem impressão, salva o número da
   /// comanda e o(s) funcionário(s) selecionados vinculados ao
@@ -348,14 +538,20 @@ class WeighingController extends StateNotifier<WeighingState> {
         weighing,
         employeeIds: state.selectedEmployeeIds.toList(),
       );
-      final valorFormatado =
-          state.porUnidade ? '${valor.round()} un' : WeightUtils.format(valor);
-      await _ref.read(auditRepositoryProvider).insert(AuditLogModel(
-            dataHora: now,
-            tipo: AuditEventType.vendaComanda,
-            descricao: '${product.descricao} · $valorFormatado · '
-                '${CurrencyUtils.format(total)} · Comanda $comanda',
-          ));
+      final valorFormatado = state.porUnidade
+          ? '${valor.round()} un'
+          : WeightUtils.format(valor);
+      await _ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: now,
+              tipo: AuditEventType.vendaComanda,
+              descricao:
+                  '${product.descricao} · $valorFormatado · '
+                  '${CurrencyUtils.format(total)} · Comanda $comanda',
+            ),
+          );
 
       _stabilityService.reset();
       state = state.copyWith(
@@ -368,7 +564,10 @@ class WeighingController extends StateNotifier<WeighingState> {
       );
     } catch (e, st) {
       AppLogger.e('Falha ao registrar venda por comanda', e, st);
-      state = state.copyWith(isPrinting: false, lastError: 'Falha ao registrar comanda: $e');
+      state = state.copyWith(
+        isPrinting: false,
+        lastError: 'Falha ao registrar comanda: $e',
+      );
     }
   }
 
@@ -389,14 +588,7 @@ class WeighingController extends StateNotifier<WeighingState> {
       final barcodeConfig = _ref.read(barcodeConfigProvider);
       final barcode = _barcodeService.build(
         barcodeConfig,
-        BarcodeInput(
-          productCode: product.codigo,
-          pricePerKg: product.preco,
-          total: total,
-          weightKg: valor,
-          porUnidade: state.porUnidade,
-          importedBarcode: product.codigoBarras,
-        ),
+        _barcodeInput(product, valor, total),
       );
       final validade = product.validadeDias != null
           ? AppDateUtils.calculateExpiryDate(product.validadeDias!, from: now)
@@ -418,7 +610,8 @@ class WeighingController extends StateNotifier<WeighingState> {
       );
 
       final printerName =
-          (await _ref.read(printerRepositoryProvider).getDefault())?.nome ?? 'Impressora Simulada';
+          (await _ref.read(printerRepositoryProvider).getDefault())?.nome ??
+          'Impressora Simulada';
 
       final weighing = WeighingModel(
         uuid: uuid,
@@ -435,15 +628,21 @@ class WeighingController extends StateNotifier<WeighingState> {
         quantidadeImpressoes: 1,
       );
       final id = await _weighingRepository.insert(weighing);
-      final valorFormatado =
-          state.porUnidade ? '${valor.round()} un' : WeightUtils.format(valor);
-      await _ref.read(auditRepositoryProvider).insert(AuditLogModel(
-            dataHora: now,
-            tipo: AuditEventType.impressaoRealizada,
-            descricao: '${product.descricao} · $valorFormatado · '
-                '${CurrencyUtils.format(total)}',
-            detalhes: barcode,
-          ));
+      final valorFormatado = state.porUnidade
+          ? '${valor.round()} un'
+          : WeightUtils.format(valor);
+      await _ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: now,
+              tipo: AuditEventType.impressaoRealizada,
+              descricao:
+                  '${product.descricao} · $valorFormatado · '
+                  '${CurrencyUtils.format(total)}',
+              detalhes: barcode,
+            ),
+          );
 
       _stabilityService.reset();
       state = state.copyWith(
@@ -454,13 +653,20 @@ class WeighingController extends StateNotifier<WeighingState> {
       );
     } catch (e, st) {
       AppLogger.e('Falha ao imprimir/registrar pesagem', e, st);
-      state = state.copyWith(isPrinting: false, lastError: 'Falha ao imprimir: $e');
-      await _ref.read(auditRepositoryProvider).insert(AuditLogModel(
-            dataHora: DateTime.now(),
-            tipo: AuditEventType.falhaImpressao,
-            descricao: 'Falha ao imprimir etiqueta de "${product.descricao}"',
-            detalhes: e.toString(),
-          ));
+      state = state.copyWith(
+        isPrinting: false,
+        lastError: 'Falha ao imprimir: $e',
+      );
+      await _ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: DateTime.now(),
+              tipo: AuditEventType.falhaImpressao,
+              descricao: 'Falha ao imprimir etiqueta de "${product.descricao}"',
+              detalhes: e.toString(),
+            ),
+          );
     }
   }
 
@@ -474,15 +680,15 @@ class WeighingController extends StateNotifier<WeighingState> {
 
 final weighingControllerProvider =
     StateNotifierProvider.autoDispose<WeighingController, WeighingState>((ref) {
-  return WeighingController(
-    scaleService: ref.watch(scaleServiceProvider),
-    stabilityService: WeightStabilityService(),
-    productRepository: ref.watch(productRepositoryProvider),
-    weighingRepository: ref.watch(weighingRepositoryProvider),
-    printQueueService: ref.watch(printQueueServiceProvider),
-    barcodeService: BarcodeService(),
-    settingsRepository: ref.watch(settingsRepositoryProvider),
-    employeeRepository: ref.watch(employeeRepositoryProvider),
-    ref: ref,
-  );
-});
+      return WeighingController(
+        scaleService: ref.watch(scaleServiceProvider),
+        stabilityService: WeightStabilityService(),
+        productRepository: ref.watch(productRepositoryProvider),
+        weighingRepository: ref.watch(weighingRepositoryProvider),
+        printQueueService: ref.watch(printQueueServiceProvider),
+        barcodeService: BarcodeService(),
+        settingsRepository: ref.watch(settingsRepositoryProvider),
+        employeeRepository: ref.watch(employeeRepositoryProvider),
+        ref: ref,
+      );
+    });

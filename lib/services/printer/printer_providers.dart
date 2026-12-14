@@ -24,12 +24,14 @@ final printerServiceProvider = Provider<PrinterServiceManager>((ref) {
   final manager = PrinterServiceManager(MockPrinterService());
   ref.onDispose(manager.dispose);
 
-  manager.connect(const PrinterModel(
-    nome: 'Impressora Simulada',
-    endereco: 'mock://printer',
-    tipoConexao: PrinterTransportType.bluetoothClassic,
-    protocolo: PrinterProtocolType.escPos,
-  ));
+  manager.connect(
+    const PrinterModel(
+      nome: 'Impressora Simulada',
+      endereco: 'mock://printer',
+      tipoConexao: PrinterTransportType.bluetoothClassic,
+      protocolo: PrinterProtocolType.escPos,
+    ),
+  );
 
   final printerRepository = ref.watch(printerRepositoryProvider);
   final labelRepository = ref.watch(labelRepositoryProvider);
@@ -39,13 +41,16 @@ final printerServiceProvider = Provider<PrinterServiceManager>((ref) {
       if (defaultPrinter == null) return;
 
       final implementation = switch (defaultPrinter.tipoConexao) {
-        PrinterTransportType.bluetoothClassic =>
-          BluetoothThermalPrinterService(labelRepository: labelRepository),
+        PrinterTransportType.bluetoothClassic => BluetoothThermalPrinterService(
+          labelRepository: labelRepository,
+        ),
         PrinterTransportType.usb when Platform.isWindows =>
           WindowsUsbPrinterService(labelRepository: labelRepository),
-        PrinterTransportType.usb when Platform.isLinux =>
+        PrinterTransportType.usb when Platform.isLinux || Platform.isMacOS =>
           LinuxUsbPrinterService(labelRepository: labelRepository),
-        PrinterTransportType.ble || PrinterTransportType.usb || PrinterTransportType.tcp => null,
+        PrinterTransportType.ble ||
+        PrinterTransportType.usb ||
+        PrinterTransportType.tcp => null,
       };
 
       if (implementation == null) {
@@ -58,7 +63,11 @@ final printerServiceProvider = Provider<PrinterServiceManager>((ref) {
 
       await manager.useImplementation(implementation, defaultPrinter);
     } catch (e, st) {
-      AppLogger.e('Falha ao inicializar a impressora configurada como padrão', e, st);
+      AppLogger.e(
+        'Falha ao inicializar a impressora configurada como padrão',
+        e,
+        st,
+      );
     }
   }();
 
