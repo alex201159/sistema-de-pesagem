@@ -67,7 +67,7 @@ dependencies:
   flutter_blue_plus: ^1.31.8
   print_bluetooth_thermal: ^1.2.1
   permission_handler: ^11.3.1
-  usb_serial: ^0.5.2
+  usb_serial: ^0.6.0
   flutter_foreground_task: ^10.0.0
   wakelock_plus: ^1.5.2
 
