@@ -43,7 +43,8 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
 
   /// Impressora do cupom em papel contínuo (ver `ReceiptPrinterService`).
   String? _receiptPrinter;
-  List<String> _receiptCandidates = [];
+  String? _receiptPrinterAddress;
+  List<ReceiptPrinterOption> _receiptCandidates = [];
   bool _printingReceiptTest = false;
   String? _receiptMessage;
 
@@ -54,8 +55,15 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   }
 
   Future<void> _loadReceiptPrinter() async {
-    final name = await ref.read(receiptPrinterServiceProvider).printerName;
-    if (mounted) setState(() => _receiptPrinter = name);
+    final service = ref.read(receiptPrinterServiceProvider);
+    final label = await service.printerLabel;
+    final address = await service.printerAddress;
+    if (mounted) {
+      setState(() {
+        _receiptPrinter = label;
+        _receiptPrinterAddress = address;
+      });
+    }
   }
 
   Future<void> _refreshReceiptPrinters() async {
@@ -64,14 +72,18 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
       setState(() {
         _receiptCandidates = printers;
         _receiptMessage = printers.isEmpty
-            ? 'Nenhuma impressora instalada encontrada.'
+            ? (Platform.isAndroid
+                  ? 'Nenhuma impressora encontrada. Ligue a impressora no cabo OTG '
+                        'ou pareie-a por Bluetooth nas configurações do Android.'
+                  : 'Nenhuma impressora instalada encontrada.')
             : null;
       });
     }
   }
 
-  Future<void> _useReceiptPrinter(String name) async {
-    await ref.read(receiptPrinterServiceProvider).setPrinterName(name);
+  Future<void> _useReceiptPrinter(ReceiptPrinterOption option) async {
+    await ref.read(receiptPrinterServiceProvider).setPrinter(option);
+    final name = option.label;
     await ref
         .read(auditRepositoryProvider)
         .insert(
@@ -81,7 +93,12 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
             descricao: 'Impressora de cupom: $name',
           ),
         );
-    if (mounted) setState(() => _receiptPrinter = name);
+    if (mounted) {
+      setState(() {
+        _receiptPrinter = name;
+        _receiptPrinterAddress = option.address;
+      });
+    }
   }
 
   Future<void> _printReceiptTest() async {
@@ -146,15 +163,16 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
           label: const Text('BUSCAR IMPRESSORAS PARA CUPOM'),
           onPressed: _refreshReceiptPrinters,
         ),
-        for (final name in _receiptCandidates)
+        for (final option in _receiptCandidates)
           Card(
             child: ListTile(
               leading: const Icon(Icons.print),
-              title: Text(name),
-              trailing: name == _receiptPrinter
+              title: Text(option.label),
+              subtitle: option.detail == null ? null : Text(option.detail!),
+              trailing: option.address == _receiptPrinterAddress
                   ? const Chip(label: Text('EM USO'))
                   : FilledButton(
-                      onPressed: () => _useReceiptPrinter(name),
+                      onPressed: () => _useReceiptPrinter(option),
                       child: const Text('USAR PARA CUPOM'),
                     ),
             ),

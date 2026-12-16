@@ -448,7 +448,7 @@ class WeighingController extends StateNotifier<WeighingState> {
       );
 
       final printerName =
-          await receiptPrinter.printerName ?? 'Impressora de cupom';
+          await receiptPrinter.printerLabel ?? 'Impressora de cupom';
       for (final item in items) {
         await _weighingRepository.insert(
           WeighingModel(

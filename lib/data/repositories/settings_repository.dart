@@ -41,6 +41,10 @@ class SettingsKeys {
   /// macOS/Linux ou `/dev/usb/lpN`.
   static const String receiptPrinterName = 'receipt_printer_name';
 
+  /// Nome mostrado da impressora de cupom (o endereço acima pode ser
+  /// um `usb:vendorId:productId` ou `bt:MAC` no Android).
+  static const String receiptPrinterLabel = 'receipt_printer_label';
+
   /// Protocolo serial (baud/paridade/stop/data bits) usado pela
   /// balança, tanto no gateway BLE quanto no adaptador USB (ver
   /// escopo, item 10). Mantido em `app_settings` em vez de colunas na
