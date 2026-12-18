@@ -45,6 +45,9 @@ class SettingsKeys {
   /// um `usb:vendorId:productId` ou `bt:MAC` no Android).
   static const String receiptPrinterLabel = 'receipt_printer_label';
 
+  /// Largura da bobina do cupom: `mm58` ou `mm80` (ver `ReceiptPaperWidth`).
+  static const String receiptPaperWidth = 'receipt_paper_width';
+
   /// Protocolo serial (baud/paridade/stop/data bits) usado pela
   /// balança, tanto no gateway BLE quanto no adaptador USB (ver
   /// escopo, item 10). Mantido em `app_settings` em vez de colunas na

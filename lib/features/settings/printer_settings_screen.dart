@@ -13,6 +13,7 @@ import '../../services/printer/bluetooth_thermal_printer_service.dart';
 import '../../services/printer/linux_usb_printer_service.dart';
 import '../../services/printer/printer_providers.dart';
 import '../../services/printer/printer_service.dart';
+import '../../services/printer/drivers/escpos_receipt_driver.dart';
 import '../../services/printer/receipt_printer_service.dart';
 import '../../services/printer/windows_usb_printer_service.dart';
 import '../../widgets/status_indicator.dart';
@@ -62,6 +63,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   List<ReceiptPrinterOption> _receiptCandidates = [];
   bool _printingReceiptTest = false;
   String? _receiptMessage;
+  ReceiptPaperWidth _paperWidth = ReceiptPaperWidth.mm58;
 
   @override
   void initState() {
@@ -74,10 +76,12 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
     final service = ref.read(receiptPrinterServiceProvider);
     final label = await service.printerLabel;
     final address = await service.printerAddress;
+    final paper = await service.paperWidth;
     if (mounted) {
       setState(() {
         _receiptPrinter = label;
         _receiptPrinterAddress = address;
+        _paperWidth = paper;
       });
     }
   }
@@ -117,6 +121,11 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
     }
   }
 
+  Future<void> _setPaperWidth(ReceiptPaperWidth width) async {
+    setState(() => _paperWidth = width);
+    await ref.read(receiptPrinterServiceProvider).setPaperWidth(width);
+  }
+
   Future<void> _printReceiptTest() async {
     setState(() {
       _printingReceiptTest = true;
@@ -148,8 +157,8 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
           child: ListTile(
             leading: const Icon(Icons.receipt_long),
             title: Text(_receiptPrinter ?? 'Nenhuma configurada'),
-            subtitle: const Text(
-              'Usada no modo de venda "Papel contínuo" (bobina 58 mm, ESC/POS).',
+            subtitle: Text(
+              'Usada no modo de venda "Papel contínuo" (bobina ${_paperWidth.label}, ESC/POS).',
             ),
             trailing: FilledButton.icon(
               icon: _printingReceiptTest
@@ -165,6 +174,28 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                   : _printReceiptTest,
             ),
           ),
+        ),
+        const SizedBox(height: AppDimensions.spaceSm),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppDimensions.spaceMd,
+          runSpacing: AppDimensions.spaceSm,
+          children: [
+            const Text('Largura do papel:'),
+            SegmentedButton<ReceiptPaperWidth>(
+              key: const ValueKey('receipt-paper-width'),
+              segments: [
+                for (final w in ReceiptPaperWidth.values)
+                  ButtonSegment(
+                    value: w,
+                    label: Text(w.label),
+                    icon: const Icon(Icons.straighten),
+                  ),
+              ],
+              selected: {_paperWidth},
+              onSelectionChanged: (s) => _setPaperWidth(s.first),
+            ),
+          ],
         ),
         if (_receiptMessage != null)
           Padding(

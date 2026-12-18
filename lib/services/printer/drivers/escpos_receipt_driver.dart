@@ -43,15 +43,40 @@ class ReceiptData {
   double get total => itens.fold(0, (sum, i) => sum + i.total);
 }
 
+/// Largura da bobina da impressora de cupom.
+enum ReceiptPaperWidth {
+  /// 58 mm (ex.: Fly 5890C / "POS58"): 32 colunas, 384 pontos.
+  mm58(columns: 32, printWidthDots: 384, label: '58 mm'),
+
+  /// 80 mm (ex.: Epson TM-T20X, Elgin i9, Bematech MP-4200 TH): 48
+  /// colunas, 576 pontos.
+  mm80(columns: 48, printWidthDots: 576, label: '80 mm');
+
+  const ReceiptPaperWidth({
+    required this.columns,
+    required this.printWidthDots,
+    required this.label,
+  });
+
+  final int columns;
+  final int printWidthDots;
+  final String label;
+
+  static ReceiptPaperWidth fromName(String? name) => ReceiptPaperWidth.values
+      .firstWhere((e) => e.name == name, orElse: () => ReceiptPaperWidth.mm58);
+}
+
 /// Gera os bytes ESC/POS de um cupom para impressora térmica de
-/// bobina 58 mm (ex.: Fly 5890C / "POS58"), 32 colunas na fonte A.
+/// bobina 58 mm ou 80 mm (ver [ReceiptPaperWidth]), fonte A.
 ///
 /// Texto sai sem acentos: essas impressoras usam páginas de código
 /// diferentes entre modelos, e sem acento a leitura nunca quebra.
 class EscPosReceiptDriver {
-  const EscPosReceiptDriver({this.columns = 32});
+  const EscPosReceiptDriver({this.paper = ReceiptPaperWidth.mm58});
 
-  final int columns;
+  final ReceiptPaperWidth paper;
+
+  int get columns => paper.columns;
 
   static const _esc = 0x1B;
   static const _gs = 0x1D;
@@ -95,7 +120,7 @@ class EscPosReceiptDriver {
 
       if (item.codigoBarras.isNotEmpty) {
         cmd([_esc, 0x61, 0x01]);
-        out.addAll(barcodeImage(item.codigoBarras));
+        out.addAll(barcodeImage(item.codigoBarras, printWidthDots: paper.printWidthDots));
         cmd([_esc, 0x61, 0x00]);
       }
       line(separador);
@@ -146,8 +171,6 @@ class EscPosReceiptDriver {
     ),
   );
 
-  /// Largura útil da cabeça de impressão em pontos (58 mm a 203 DPI).
-  static const _printWidthDots = 384;
   static const _barcodeHeightDots = 80;
 
   /// Código de barras com o número legível embaixo, igual ao da
@@ -158,7 +181,10 @@ class EscPosReceiptDriver {
   /// As barras vão como imagem (`GS v 0`) e não pelo comando de código
   /// de barras da impressora (`GS k`): várias impressoras POS58, como a
   /// Fly 5890C, ignoram o `GS k`, mas todas imprimem imagem.
-  static List<int> barcodeImage(String code) {
+  ///
+  /// [printWidthDots] é a largura útil da cabeça de impressão: 384
+  /// pontos na bobina de 58 mm e 576 na de 80 mm (203 DPI).
+  static List<int> barcodeImage(String code, {int printWidthDots = 384}) {
     final data = code.trim();
     final ean13 = Barcode.ean13();
     final Barcode symbology =
@@ -172,20 +198,20 @@ class EscPosReceiptDriver {
     final modules = barcodeModules(symbology, data);
     // Módulo o mais largo possível (até 3 pontos), com margem de
     // silêncio de 10 módulos de cada lado para o leitor.
-    final moduleDots = (_printWidthDots ~/ (modules.length + 20)).clamp(1, 3);
+    final moduleDots = (printWidthDots ~/ (modules.length + 20)).clamp(1, 3);
     final barcodeWidth = modules.length * moduleDots;
-    final left = ((_printWidthDots - barcodeWidth) ~/ 2).clamp(
+    final left = ((printWidthDots - barcodeWidth) ~/ 2).clamp(
       0,
-      _printWidthDots,
+      printWidthDots,
     );
 
-    const bytesPerRow = _printWidthDots ~/ 8;
+    final bytesPerRow = printWidthDots ~/ 8;
     final row = List<int>.filled(bytesPerRow, 0);
     for (var m = 0; m < modules.length; m++) {
       if (!modules[m]) continue;
       for (var d = 0; d < moduleDots; d++) {
         final x = left + m * moduleDots + d;
-        if (x >= _printWidthDots) break;
+        if (x >= printWidthDots) break;
         row[x >> 3] |= 0x80 >> (x & 7);
       }
     }

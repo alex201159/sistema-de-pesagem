@@ -36,13 +36,19 @@ class ReceiptPrinterOption {
 /// assim a impressora de etiquetas já configurada (ex.: Elgin L42DT)
 /// continua valendo para o modo etiqueta.
 class ReceiptPrinterService {
-  ReceiptPrinterService(
-    this._settings, {
-    EscPosReceiptDriver driver = const EscPosReceiptDriver(),
-  }) : _driver = driver;
+  ReceiptPrinterService(this._settings);
 
   final SettingsRepository _settings;
-  final EscPosReceiptDriver _driver;
+
+  /// Largura da bobina configurada (padrão 58 mm).
+  Future<ReceiptPaperWidth> get paperWidth async =>
+      ReceiptPaperWidth.fromName(await _settings.getString(SettingsKeys.receiptPaperWidth));
+
+  Future<void> setPaperWidth(ReceiptPaperWidth width) =>
+      _settings.setString(SettingsKeys.receiptPaperWidth, width.name);
+
+  Future<EscPosReceiptDriver> get _driver async =>
+      EscPosReceiptDriver(paper: await paperWidth);
 
   static const _usbPrefix = 'usb:';
   static const _btPrefix = 'bt:';
@@ -113,13 +119,14 @@ class ReceiptPrinterService {
   }
 
   Future<void> printReceipt(ReceiptData data) =>
-      _send(_driver.render(data), 'Cupom de pesagem');
+      _send((d) => d.render(data), 'Cupom de pesagem');
 
-  Future<void> printTest() => _send(_driver.renderTest(), 'Teste de cupom');
+  Future<void> printTest() => _send((d) => d.renderTest(), 'Teste de cupom');
 
-  Future<void> _send(List<int> bytes, String title) {
+  Future<void> _send(List<int> Function(EscPosReceiptDriver) build, String title) {
     final previous = _tail;
     final result = previous.then((_) async {
+      final bytes = build(await _driver);
       final address = await printerAddress;
       if (address == null || address.isEmpty) {
         throw const PrinterConnectionException(

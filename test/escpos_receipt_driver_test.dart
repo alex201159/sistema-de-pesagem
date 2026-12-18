@@ -124,4 +124,17 @@ void main() {
     );
     expect(_modules(row, 3), expected);
   });
+  test('papel de 80 mm usa 48 colunas e imagem de 576 pontos', () {
+    const wide = EscPosReceiptDriver(paper: ReceiptPaperWidth.mm80);
+    final bytes = wide.renderTest();
+    final start = _rasterStarts(bytes).first;
+    expect(bytes[start + 4] | (bytes[start + 5] << 8), 576 ~/ 8);
+    expect(String.fromCharCodes(bytes), contains('-' * 48));
+    expect(_modules(_firstRow(bytes, start), 3), _ean13('2000010020430'));
+
+    final narrow = driver.renderTest();
+    final s = _rasterStarts(narrow).first;
+    expect(narrow[s + 4] | (narrow[s + 5] << 8), 384 ~/ 8);
+    expect(String.fromCharCodes(narrow), isNot(contains('-' * 33)));
+  });
 }
