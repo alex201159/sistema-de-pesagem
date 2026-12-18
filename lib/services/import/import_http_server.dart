@@ -133,7 +133,9 @@ class ImportHttpServer {
     ImportModel result;
     try {
       final preview = await _importService.analyze(file);
-      result = await _importService.execute(preview);
+      // Produtos recebidos pela rede substituem o cadastro inteiro: os
+      // que não vieram no arquivo deixam de existir no totem.
+      result = await _importService.execute(preview, substituirCadastro: true);
     } finally {
       if (await file.exists()) await file.delete();
     }
@@ -143,7 +145,8 @@ class ImportHttpServer {
       tipo: AuditEventType.arquivoImportado,
       descricao:
           '${result.arquivo}: ${result.produtosNovos} novos, ${result.produtosAtualizados} '
-          'atualizados, ${result.produtosComErro} com erro (recebido via rede)',
+          'atualizados, ${result.produtosComErro} com erro (recebido via rede)'
+          '${result.mensagem == null ? '' : ' · ${result.mensagem}'}',
     ));
 
     await _respondJson(request, 200, {

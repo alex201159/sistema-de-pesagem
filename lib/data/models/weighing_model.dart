@@ -51,7 +51,8 @@ class WeighingModel {
   final int? id;
   final String uuid;
   final DateTime dataHora;
-  final int produtoId;
+  /// Nulo quando o produto já foi excluído do cadastro.
+  final int? produtoId;
   final String codigo;
   final String descricao;
   final double peso;
@@ -73,7 +74,7 @@ class WeighingModel {
     this.id,
     required this.uuid,
     required this.dataHora,
-    required this.produtoId,
+    this.produtoId,
     required this.codigo,
     required this.descricao,
     required this.peso,

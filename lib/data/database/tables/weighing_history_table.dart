@@ -11,7 +11,12 @@ class WeighingHistory extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get uuid => text().unique()();
   DateTimeColumn get dataHora => dateTime()();
-  IntColumn get produtoId => integer().references(Products, #id)();
+  /// Produto vendido. Fica nulo quando o produto é excluído do cadastro
+  /// (ex.: sincronização pela rede, que mantém só os produtos recebidos)
+  /// — a pesagem continua no histórico com os dados congelados abaixo.
+  IntColumn get produtoId => integer()
+      .nullable()
+      .references(Products, #id, onDelete: KeyAction.setNull)();
   TextColumn get codigo => text()();
   TextColumn get descricao => text()();
   RealColumn get peso => real()();

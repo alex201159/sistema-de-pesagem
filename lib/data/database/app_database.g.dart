@@ -769,11 +769,11 @@ class $WeighingHistoryTable extends WeighingHistory
   late final GeneratedColumn<int> produtoId = GeneratedColumn<int>(
     'produto_id',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.int,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES products (id)',
+      'REFERENCES products (id) ON DELETE SET NULL',
     ),
   );
   static const VerificationMeta _codigoMeta = const VerificationMeta('codigo');
@@ -948,8 +948,6 @@ class $WeighingHistoryTable extends WeighingHistory
         _produtoIdMeta,
         produtoId.isAcceptableOrUnknown(data['produto_id']!, _produtoIdMeta),
       );
-    } else if (isInserting) {
-      context.missing(_produtoIdMeta);
     }
     if (data.containsKey('codigo')) {
       context.handle(
@@ -1066,7 +1064,7 @@ class $WeighingHistoryTable extends WeighingHistory
       produtoId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}produto_id'],
-      )!,
+      ),
       codigo: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}codigo'],
@@ -1125,7 +1123,11 @@ class WeighingHistoryData extends DataClass
   final int id;
   final String uuid;
   final DateTime dataHora;
-  final int produtoId;
+
+  /// Produto vendido. Fica nulo quando o produto é excluído do cadastro
+  /// (ex.: sincronização pela rede, que mantém só os produtos recebidos)
+  /// — a pesagem continua no histórico com os dados congelados abaixo.
+  final int? produtoId;
   final String codigo;
   final String descricao;
   final double peso;
@@ -1147,7 +1149,7 @@ class WeighingHistoryData extends DataClass
     required this.id,
     required this.uuid,
     required this.dataHora,
-    required this.produtoId,
+    this.produtoId,
     required this.codigo,
     required this.descricao,
     required this.peso,
@@ -1166,7 +1168,9 @@ class WeighingHistoryData extends DataClass
     map['id'] = Variable<int>(id);
     map['uuid'] = Variable<String>(uuid);
     map['data_hora'] = Variable<DateTime>(dataHora);
-    map['produto_id'] = Variable<int>(produtoId);
+    if (!nullToAbsent || produtoId != null) {
+      map['produto_id'] = Variable<int>(produtoId);
+    }
     map['codigo'] = Variable<String>(codigo);
     map['descricao'] = Variable<String>(descricao);
     map['peso'] = Variable<double>(peso);
@@ -1194,7 +1198,9 @@ class WeighingHistoryData extends DataClass
       id: Value(id),
       uuid: Value(uuid),
       dataHora: Value(dataHora),
-      produtoId: Value(produtoId),
+      produtoId: produtoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(produtoId),
       codigo: Value(codigo),
       descricao: Value(descricao),
       peso: Value(peso),
@@ -1226,7 +1232,7 @@ class WeighingHistoryData extends DataClass
       id: serializer.fromJson<int>(json['id']),
       uuid: serializer.fromJson<String>(json['uuid']),
       dataHora: serializer.fromJson<DateTime>(json['dataHora']),
-      produtoId: serializer.fromJson<int>(json['produtoId']),
+      produtoId: serializer.fromJson<int?>(json['produtoId']),
       codigo: serializer.fromJson<String>(json['codigo']),
       descricao: serializer.fromJson<String>(json['descricao']),
       peso: serializer.fromJson<double>(json['peso']),
@@ -1249,7 +1255,7 @@ class WeighingHistoryData extends DataClass
       'id': serializer.toJson<int>(id),
       'uuid': serializer.toJson<String>(uuid),
       'dataHora': serializer.toJson<DateTime>(dataHora),
-      'produtoId': serializer.toJson<int>(produtoId),
+      'produtoId': serializer.toJson<int?>(produtoId),
       'codigo': serializer.toJson<String>(codigo),
       'descricao': serializer.toJson<String>(descricao),
       'peso': serializer.toJson<double>(peso),
@@ -1268,7 +1274,7 @@ class WeighingHistoryData extends DataClass
     int? id,
     String? uuid,
     DateTime? dataHora,
-    int? produtoId,
+    Value<int?> produtoId = const Value.absent(),
     String? codigo,
     String? descricao,
     double? peso,
@@ -1284,7 +1290,7 @@ class WeighingHistoryData extends DataClass
     id: id ?? this.id,
     uuid: uuid ?? this.uuid,
     dataHora: dataHora ?? this.dataHora,
-    produtoId: produtoId ?? this.produtoId,
+    produtoId: produtoId.present ? produtoId.value : this.produtoId,
     codigo: codigo ?? this.codigo,
     descricao: descricao ?? this.descricao,
     peso: peso ?? this.peso,
@@ -1400,7 +1406,7 @@ class WeighingHistoryCompanion extends UpdateCompanion<WeighingHistoryData> {
   final Value<int> id;
   final Value<String> uuid;
   final Value<DateTime> dataHora;
-  final Value<int> produtoId;
+  final Value<int?> produtoId;
   final Value<String> codigo;
   final Value<String> descricao;
   final Value<double> peso;
@@ -1433,7 +1439,7 @@ class WeighingHistoryCompanion extends UpdateCompanion<WeighingHistoryData> {
     this.id = const Value.absent(),
     required String uuid,
     required DateTime dataHora,
-    required int produtoId,
+    this.produtoId = const Value.absent(),
     required String codigo,
     required String descricao,
     required double peso,
@@ -1447,7 +1453,6 @@ class WeighingHistoryCompanion extends UpdateCompanion<WeighingHistoryData> {
     this.quantidadeImpressoes = const Value.absent(),
   }) : uuid = Value(uuid),
        dataHora = Value(dataHora),
-       produtoId = Value(produtoId),
        codigo = Value(codigo),
        descricao = Value(descricao),
        peso = Value(peso),
@@ -1494,7 +1499,7 @@ class WeighingHistoryCompanion extends UpdateCompanion<WeighingHistoryData> {
     Value<int>? id,
     Value<String>? uuid,
     Value<DateTime>? dataHora,
-    Value<int>? produtoId,
+    Value<int?>? produtoId,
     Value<String>? codigo,
     Value<String>? descricao,
     Value<double>? peso,
@@ -6155,6 +6160,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
     WritePropagation(
       on: TableUpdateQuery.onTableName(
+        'products',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('weighing_history', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
         'labels',
         limitUpdateKind: UpdateKind.delete,
       ),
@@ -6723,7 +6735,7 @@ typedef $$WeighingHistoryTableCreateCompanionBuilder =
       Value<int> id,
       required String uuid,
       required DateTime dataHora,
-      required int produtoId,
+      Value<int?> produtoId,
       required String codigo,
       required String descricao,
       required double peso,
@@ -6741,7 +6753,7 @@ typedef $$WeighingHistoryTableUpdateCompanionBuilder =
       Value<int> id,
       Value<String> uuid,
       Value<DateTime> dataHora,
-      Value<int> produtoId,
+      Value<int?> produtoId,
       Value<String> codigo,
       Value<String> descricao,
       Value<double> peso,
@@ -6771,9 +6783,9 @@ final class $$WeighingHistoryTableReferences
   static $ProductsTable _produtoIdTable(_$AppDatabase db) =>
       db.products.createAlias('weighing_history__produto_id__products__id');
 
-  $$ProductsTableProcessedTableManager get produtoId {
-    final $_column = $_itemColumn<int>('produto_id')!;
-
+  $$ProductsTableProcessedTableManager? get produtoId {
+    final $_column = $_itemColumn<int>('produto_id');
+    if ($_column == null) return null;
     final manager = $$ProductsTableTableManager(
       $_db,
       $_db.products,
@@ -7186,7 +7198,7 @@ class $$WeighingHistoryTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<String> uuid = const Value.absent(),
                 Value<DateTime> dataHora = const Value.absent(),
-                Value<int> produtoId = const Value.absent(),
+                Value<int?> produtoId = const Value.absent(),
                 Value<String> codigo = const Value.absent(),
                 Value<String> descricao = const Value.absent(),
                 Value<double> peso = const Value.absent(),
@@ -7220,7 +7232,7 @@ class $$WeighingHistoryTableTableManager
                 Value<int> id = const Value.absent(),
                 required String uuid,
                 required DateTime dataHora,
-                required int produtoId,
+                Value<int?> produtoId = const Value.absent(),
                 required String codigo,
                 required String descricao,
                 required double peso,

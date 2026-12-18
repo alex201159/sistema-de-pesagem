@@ -115,20 +115,57 @@ class ProductRepository {
   /// erro crítico ocorrer no meio do lote, tudo é revertido, evitando
   /// banco parcialmente atualizado (ver escopo, item 57).
   Future<List<int>> upsertAll(List<ProductModel> products) async {
-    return _db.transaction(() async {
-      final ids = <int>[];
-      for (final product in products) {
-        final existing = await getByCodigo(product.codigo);
-        if (existing == null) {
-          ids.add(await _db.into(_db.products).insert(_toCompanion(product)));
-        } else {
-          final updated = product.copyWith(id: existing.id);
-          await (_db.update(_db.products)..where((t) => t.id.equals(existing.id!)))
-              .write(_toCompanion(updated));
-          ids.add(existing.id!);
-        }
+    return _db.transaction(() => _upsertAllInTransaction(products));
+  }
+
+  Future<List<int>> _upsertAllInTransaction(List<ProductModel> products) async {
+    final ids = <int>[];
+    for (final product in products) {
+      final existing = await getByCodigo(product.codigo);
+      if (existing == null) {
+        ids.add(await _db.into(_db.products).insert(_toCompanion(product)));
+      } else {
+        final updated = product.copyWith(id: existing.id);
+        await (_db.update(_db.products)..where((t) => t.id.equals(existing.id!)))
+            .write(_toCompanion(updated));
+        ids.add(existing.id!);
       }
-      return ids;
+    }
+    return ids;
+  }
+
+  /// Substitui o cadastro inteiro pelos [products] recebidos: grava os
+  /// recebidos (ativos) e EXCLUI todos os outros — ativos ou não —, numa
+  /// única transação: se algo falhar no meio, fica tudo como estava.
+  ///
+  /// As pesagens já feitas com um produto excluído continuam no
+  /// histórico, com os dados congelados na venda e `produto_id` nulo
+  /// (`ON DELETE SET NULL`); o histórico de preço do produto vai junto
+  /// (`ON DELETE CASCADE`).
+  ///
+  /// Retorna quantos produtos foram excluídos.
+  Future<int> replaceAll(List<ProductModel> products) async {
+    return _db.transaction(() async {
+      final received = products.map((p) => p.codigo).toSet();
+      final all = await getAll(onlyActive: false);
+      final toDelete = [
+        for (final p in all)
+          if (!received.contains(p.codigo)) p.id!,
+      ];
+
+      // Em blocos, abaixo do limite de parâmetros do SQLite.
+      for (var i = 0; i < toDelete.length; i += 500) {
+        final chunk = toDelete.sublist(i, (i + 500).clamp(0, toDelete.length));
+        await (_db.delete(_db.products)..where((t) => t.id.isIn(chunk))).go();
+      }
+      await _upsertAllInTransaction(
+        products.map((p) => p.ativo ? p : p.copyWith(ativo: true)).toList(),
+      );
+
+      if (toDelete.isNotEmpty) {
+        AppLogger.i('${toDelete.length} produto(s) antigo(s) excluído(s) na substituição do cadastro.');
+      }
+      return toDelete.length;
     });
   }
 

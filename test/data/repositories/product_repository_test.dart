@@ -2,7 +2,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pesagem_totem/data/database/app_database.dart';
 import 'package:pesagem_totem/data/models/product_model.dart';
+import 'package:pesagem_totem/data/models/weighing_model.dart';
 import 'package:pesagem_totem/data/repositories/product_repository.dart';
+import 'package:pesagem_totem/data/repositories/weighing_repository.dart';
 
 void main() {
   late AppDatabase db;
@@ -113,6 +115,60 @@ void main() {
       await repository.upsert(buildProduct(codigo: '00125'));
       final count = await repository.deactivateByCodigos([]);
       expect(count, 0);
+    });
+  });
+
+  group('replaceAll (produtos recebidos pela rede)', () {
+    test('mantém só os recebidos: os antigos são excluídos', () async {
+      await repository.upsertAll([
+        buildProduct(codigo: '1'),
+        buildProduct(codigo: '2'),
+        buildProduct(codigo: '3'),
+      ]);
+      await repository.deactivateByCodigos(['3']); // inativo também sai
+
+      final excluidos = await repository.replaceAll([
+        buildProduct(codigo: '2'),
+        buildProduct(codigo: '4'),
+      ]);
+
+      expect(excluidos, 2);
+      final todos = (await repository.getAll(onlyActive: false)).map((p) => p.codigo).toSet();
+      expect(todos, {'2', '4'});
+      expect(await repository.getByCodigo('1'), isNull);
+    });
+
+    test('produto já vendido é excluído e a pesagem fica no histórico', () async {
+      final id = await repository.upsert(buildProduct(codigo: '1'));
+      final weighings = WeighingRepository(db);
+      await weighings.insert(WeighingModel(
+        uuid: 'venda-1',
+        dataHora: DateTime(2026, 1, 2),
+        produtoId: id,
+        codigo: '1',
+        descricao: 'QUEIJO MUSSARELA',
+        peso: 0.5,
+        precoKg: 42.90,
+        valorTotal: 21.45,
+        statusImpressao: PrintStatus.impresso,
+      ));
+
+      await repository.replaceAll([buildProduct(codigo: '2')]);
+
+      expect(await repository.getByCodigo('1'), isNull);
+      final venda = (await db.select(db.weighingHistory).get()).single;
+      expect(venda.produtoId, isNull);
+      expect(venda.descricao, 'QUEIJO MUSSARELA');
+      expect(venda.valorTotal, 21.45);
+    });
+
+    test('produto que tinha sido desativado volta ativo se vier de novo', () async {
+      await repository.upsert(buildProduct(codigo: '1'));
+      await repository.deactivateByCodigos(['1']);
+      await repository.replaceAll([buildProduct(codigo: '1')]);
+
+      final ativos = (await repository.getAll()).map((p) => p.codigo).toSet();
+      expect(ativos, {'1'});
     });
   });
 }

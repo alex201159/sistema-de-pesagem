@@ -89,12 +89,30 @@ class ImportService {
   /// Confirma a importação: grava os produtos válidos do [preview] em
   /// uma única transação e registra o histórico, mesmo em caso de
   /// falha crítica na gravação.
-  Future<ImportModel> execute(ImportPreview preview) async {
+  ///
+  /// Com [substituirCadastro] (produtos recebidos pela rede), os
+  /// produtos que não vieram no arquivo saem do cadastro (ver
+  /// `ProductRepository.replaceAll`). Um arquivo sem nenhum produto
+  /// válido nunca esvazia o cadastro: nesse caso nada é alterado.
+  Future<ImportModel> execute(
+    ImportPreview preview, {
+    bool substituirCadastro = false,
+  }) async {
     ImportStatus status;
     String? mensagem;
 
     try {
-      await _productRepository.upsertAll(preview.produtosValidos);
+      if (substituirCadastro) {
+        if (preview.produtosValidos.isEmpty) {
+          throw StateError('nenhum produto válido recebido; cadastro atual mantido');
+        }
+        final removidos = await _productRepository.replaceAll(preview.produtosValidos);
+        mensagem = removidos > 0
+            ? '$removidos produto(s) antigo(s) excluído(s) do cadastro.'
+            : null;
+      } else {
+        await _productRepository.upsertAll(preview.produtosValidos);
+      }
       status = preview.temErros ? ImportStatus.parcial : ImportStatus.sucesso;
       AppLogger.i(
         'Importação de ${preview.arquivo} concluída: '

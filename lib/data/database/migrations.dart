@@ -25,6 +25,15 @@ MigrationStrategy buildMigrationStrategy(AppDatabase db) {
         await m.createTable(db.weighingEmployees);
         await m.addColumn(db.weighingHistory, db.weighingHistory.comandaNumero);
       }
+      if (from < 4) {
+        // `produto_id` do histórico passa a aceitar nulo (ON DELETE SET
+        // NULL), para a sincronização pela rede poder excluir produtos
+        // que já foram vendidos sem perder o histórico. O SQLite não
+        // altera restrições de coluna: a tabela é recriada com os mesmos
+        // dados (as chaves estrangeiras ainda estão desligadas aqui —
+        // só são ligadas no `beforeOpen`).
+        await m.alterTable(TableMigration(db.weighingHistory));
+      }
     },
     beforeOpen: (details) async {
       await db.customStatement('PRAGMA foreign_keys = ON');

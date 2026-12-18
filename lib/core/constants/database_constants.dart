@@ -11,5 +11,5 @@ class DatabaseConstants {
   /// v3: tabela `employees`, vínculo N:N `weighing_employees` e coluna
   /// `comanda_numero` em `weighing_history` (venda por comanda, sem
   /// impressão, com um ou mais funcionários vinculados).
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 }
