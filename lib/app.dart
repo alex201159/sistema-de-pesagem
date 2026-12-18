@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,7 +10,9 @@ import 'core/totem/totem_mode_service.dart';
 import 'data/repositories/repository_providers.dart';
 import 'data/repositories/settings_repository.dart';
 import 'features/home/home_screen.dart';
+import 'features/weighing/weighing_screen.dart';
 import 'services/background/background_monitor_service.dart';
+import 'services/printer/daily_test_print_service.dart';
 
 /// Widget raiz do aplicativo: define tema, rota inicial e aplica as
 /// configurações persistidas de inicialização (modo totem, orientação,
@@ -42,6 +46,10 @@ class _AppState extends ConsumerState<App> {
     await TotemModeService.apply(totemEnabled: totemEnabled, orientation: orientation);
     if (mounted) setState(() => _totemModeEnabled = totemEnabled);
 
+    // Segurança: primeira abertura do dia imprime uma etiqueta de
+    // teste (em segundo plano — não trava a abertura do app).
+    unawaited(ref.read(dailyTestPrintServiceProvider).run());
+
     final importServerEnabled = await settings.getBool(SettingsKeys.importServerEnabled) ?? false;
     if (importServerEnabled) {
       await BackgroundMonitorService.start();
@@ -58,9 +66,16 @@ class _AppState extends ConsumerState<App> {
       builder: (context, child) => TotemIdleGuard(
         enabled: _totemModeEnabled,
         navigatorKey: _navigatorKey,
+        homeRouteName: WeighingScreen.routeName,
         child: child!,
       ),
-      home: const HomeScreen(),
+      // Abre direto na tela de pesagem, com a tela inicial por baixo:
+      // a seta "voltar" da pesagem leva ao início (configurações etc.).
+      onGenerateInitialRoutes: (_) => [
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        WeighingScreen.route(),
+      ],
+      onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => const HomeScreen()),
     );
   }
 }

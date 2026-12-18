@@ -13,7 +13,12 @@ class TotemIdleGuard extends StatefulWidget {
     required this.navigatorKey,
     required this.child,
     this.idleTimeout = const Duration(minutes: 3),
+    this.homeRouteName,
   });
+
+  /// Rota para onde voltar após inatividade (ex.: a tela de pesagem);
+  /// sem ela, volta até a primeira tela.
+  final String? homeRouteName;
 
   final bool enabled;
   final GlobalKey<NavigatorState> navigatorKey;
@@ -48,7 +53,9 @@ class _TotemIdleGuardState extends State<TotemIdleGuard> {
   }
 
   void _returnToHome() {
-    widget.navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    widget.navigatorKey.currentState?.popUntil(
+      (route) => route.isFirst || route.settings.name == widget.homeRouteName,
+    );
     _resetTimer();
   }
 

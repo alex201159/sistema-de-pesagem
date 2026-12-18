@@ -73,9 +73,7 @@ class HomeScreen extends ConsumerWidget {
                 width: 280,
                 height: AppDimensions.buttonHeightPrimary,
                 child: ElevatedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const WeighingScreen()),
-                  ),
+                  onPressed: () => Navigator.of(context).push(WeighingScreen.route()),
                   icon: const Icon(Icons.scale),
                   label: const Text('INICIAR VENDA'),
                 ),

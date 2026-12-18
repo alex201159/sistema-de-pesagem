@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../core/utils/app_logger.dart';
 import '../../data/models/printer_model.dart';
+import 'mock_printer_service.dart';
 import 'printer_service.dart';
 
 /// Encaminha para uma implementação [PrinterService] concreta,
@@ -33,6 +34,10 @@ class PrinterServiceManager implements PrinterService {
 
   @override
   PrinterConnectionStatus get currentStatus => _active.currentStatus;
+
+  /// `true` enquanto a impressora ativa é a simulada (nenhuma
+  /// impressora real configurada ou a padrão ainda carregando).
+  bool get isSimulated => _active is MockPrinterService;
 
   @override
   Future<void> connect(PrinterModel printer) => _active.connect(printer);

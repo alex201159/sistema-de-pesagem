@@ -47,3 +47,7 @@ app.*.map.json
 
 # Pacotes gerados por scripts/build_linux_arm64.sh
 /dist/
+
+# Instalador Windows (gerados)
+installer/Output/
+installer/redist/
