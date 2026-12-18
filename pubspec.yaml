@@ -107,6 +107,7 @@ flutter:
   # Modelos de etiqueta prontos, importáveis no editor visual (ver
   # lib/services/labels/sfm_label_parser.dart)
   assets:
+    - assets/icon/app_icon.png
     - assets/etiquetas_prontas/Etiquetas 60x25/
     - assets/etiquetas_prontas/etiquetas 40x40/
     - assets/etiquetas_prontas/etiquetas 40x60/

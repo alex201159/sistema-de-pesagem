@@ -48,7 +48,12 @@ class HomeScreen extends ConsumerWidget {
               children: [
               const _StatusDashboard(),
               const SizedBox(height: AppDimensions.spaceLg),
-              const Icon(Icons.scale_outlined, size: 96, color: AppColors.primary),
+              Image.asset(
+                'assets/icon/app_icon.png',
+                width: 120,
+                height: 120,
+                filterQuality: FilterQuality.medium,
+              ),
               const SizedBox(height: AppDimensions.spaceLg),
               Text(
                 AppConstants.appName,
