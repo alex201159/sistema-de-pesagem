@@ -13,18 +13,22 @@ import 'printer_service.dart';
 
 /// Impressora térmica conectada via Bluetooth Classic (perfil SPP —
 /// ver escopo, item 27). O protocolo de comandos fica isolado no
-/// [PrinterDriver] injetado (hoje só [TsplDriver] está implementado —
-/// não há impressora ESC/POS em uso — ver escopo, item 29), nunca
-/// misturado com a lógica de transporte Bluetooth aqui.
+/// [PrinterDriver] do protocolo da impressora (TSPL ou ESC/POS — ver
+/// escopo, item 29), nunca misturado com a lógica de transporte
+/// Bluetooth aqui.
 class BluetoothThermalPrinterService implements PrinterService {
   BluetoothThermalPrinterService({
     required LabelRepository labelRepository,
-    PrinterDriver driver = const TsplDriver(),
+    PrinterDriver? driver,
   })  : _labelRepository = labelRepository,
-        _driver = driver;
+        _driverOverride = driver;
 
   final LabelRepository _labelRepository;
-  final PrinterDriver _driver;
+
+  /// Driver fixo (testes); sem ele, o driver vem do protocolo da
+  /// impressora conectada ([PrinterDriver.forProtocol]).
+  final PrinterDriver? _driverOverride;
+  PrinterDriver _driver = const TsplDriver();
 
   final _statusController = StreamController<PrinterConnectionStatus>.broadcast();
   PrinterConnectionStatus _status = PrinterConnectionStatus.desconectada;
@@ -39,6 +43,7 @@ class BluetoothThermalPrinterService implements PrinterService {
   @override
   Future<void> connect(PrinterModel printer) async {
     _setStatus(PrinterConnectionStatus.conectando);
+    _driver = _driverOverride ?? PrinterDriver.forProtocol(printer.protocolo);
     try {
       final enabled = await PrintBluetoothThermal.bluetoothEnabled;
       if (!enabled) {

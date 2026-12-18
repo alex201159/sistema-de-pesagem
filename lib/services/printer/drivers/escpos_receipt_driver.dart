@@ -95,7 +95,7 @@ class EscPosReceiptDriver {
 
       if (item.codigoBarras.isNotEmpty) {
         cmd([_esc, 0x61, 0x01]);
-        out.addAll(_barcode(item.codigoBarras));
+        out.addAll(barcodeImage(item.codigoBarras));
         cmd([_esc, 0x61, 0x00]);
       }
       line(separador);
@@ -158,7 +158,7 @@ class EscPosReceiptDriver {
   /// As barras vão como imagem (`GS v 0`) e não pelo comando de código
   /// de barras da impressora (`GS k`): várias impressoras POS58, como a
   /// Fly 5890C, ignoram o `GS k`, mas todas imprimem imagem.
-  List<int> _barcode(String code) {
+  static List<int> barcodeImage(String code) {
     final data = code.trim();
     final ean13 = Barcode.ean13();
     final Barcode symbology =

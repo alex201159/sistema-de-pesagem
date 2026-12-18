@@ -36,6 +36,21 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   List<BluetoothInfo> _devices = [];
   List<String> _usbPrinters = [];
 
+  /// Linguagem de comandos usada ao conectar: TSPL (impressora de
+  /// etiquetas, ex.: Elgin L42) ou ESC/POS (impressora de cupom 58/80
+  /// mm, ex.: FLY-5890C). Começa com o protocolo da impressora padrão
+  /// já salva.
+  PrinterProtocolType _protocolo = PrinterProtocolType.tspl;
+
+  Future<void> _loadLabelPrinterProtocol() async {
+    try {
+      final current = await ref.read(printerRepositoryProvider).getDefault();
+      if (current != null && mounted) setState(() => _protocolo = current.protocolo);
+    } catch (e, st) {
+      AppLogger.e('Falha ao ler a impressora padrão', e, st);
+    }
+  }
+
   /// Impressora USB sem Bluetooth: spooler no Windows, `/dev/usb/lp*`
   /// ou CUPS no Linux (Orange Pi).
   static bool get _usesUsbPrinter =>
@@ -52,6 +67,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   void initState() {
     super.initState();
     _loadReceiptPrinter();
+    _loadLabelPrinterProtocol();
   }
 
   Future<void> _loadReceiptPrinter() async {
@@ -219,7 +235,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
         nome: name,
         endereco: name,
         tipoConexao: PrinterTransportType.usb,
-        protocolo: PrinterProtocolType.tspl,
+        protocolo: _protocolo,
         padrao: true,
         ultimaConexao: DateTime.now(),
       );
@@ -264,7 +280,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
         nome: device.name,
         endereco: device.macAdress,
         tipoConexao: PrinterTransportType.bluetoothClassic,
-        protocolo: PrinterProtocolType.tspl,
+        protocolo: _protocolo,
         padrao: true,
         ultimaConexao: DateTime.now(),
       );
@@ -393,6 +409,36 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
               child: Text(_error!, style: const TextStyle(color: Colors.red)),
             ),
           const SizedBox(height: AppDimensions.spaceLg),
+          Text(
+            'IMPRESSORA DE ETIQUETAS — LINGUAGEM',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: AppDimensions.spaceSm),
+          SegmentedButton<PrinterProtocolType>(
+            segments: const [
+              ButtonSegment(
+                value: PrinterProtocolType.tspl,
+                icon: Icon(Icons.label_outline),
+                label: Text('ETIQUETA (TSPL)'),
+              ),
+              ButtonSegment(
+                value: PrinterProtocolType.escPos,
+                icon: Icon(Icons.receipt_long),
+                label: Text('CUPOM 58/80 mm (ESC/POS)'),
+              ),
+            ],
+            selected: {_protocolo},
+            onSelectionChanged: (selection) => setState(() => _protocolo = selection.first),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: AppDimensions.spaceSm),
+            child: Text(
+              'Use ESC/POS para imprimir a etiqueta de cada pesagem numa '
+              'impressora de cupom (ex.: FLY-5890C). Escolha e clique em '
+              'CONECTAR; ao trocar, conecte de novo para aplicar.',
+            ),
+          ),
+          const SizedBox(height: AppDimensions.spaceSm),
           if (_usesUsbPrinter) ...[
             FilledButton.icon(
               icon: const Icon(Icons.print),

@@ -1,5 +1,8 @@
 import '../../../data/models/label_model.dart';
+import '../../../data/models/printer_model.dart';
 import '../printer_service.dart';
+import 'escpos_driver.dart';
+import 'tspl_driver.dart';
 
 /// Converte uma etiqueta (`LabelModel` + seus elementos) e os dados de
 /// uma pesagem (`LabelPrintData`) nos comandos/bytes do protocolo de
@@ -11,4 +14,15 @@ import '../printer_service.dart';
 /// transporte.
 abstract class PrinterDriver {
   List<int> render(LabelModel label, LabelPrintData data);
+
+  /// Driver do protocolo configurado na impressora
+  /// ([PrinterModel.protocolo]). CPCL/ZPL ainda não têm driver próprio
+  /// e caem no TSPL, o comportamento anterior.
+  static PrinterDriver forProtocol(PrinterProtocolType protocolo) => switch (protocolo) {
+        PrinterProtocolType.escPos => const EscPosDriver(),
+        PrinterProtocolType.tspl ||
+        PrinterProtocolType.cpcl ||
+        PrinterProtocolType.zpl =>
+          const TsplDriver(),
+      };
 }

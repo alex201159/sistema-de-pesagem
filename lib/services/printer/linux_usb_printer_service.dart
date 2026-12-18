@@ -26,14 +26,18 @@ import 'printer_service.dart';
 class LinuxUsbPrinterService implements PrinterService {
   LinuxUsbPrinterService({
     required LabelRepository labelRepository,
-    PrinterDriver driver = const TsplDriver(),
-  }) : _labelRepository = labelRepository,
-       _driver = driver;
+    PrinterDriver? driver,
+  })  : _labelRepository = labelRepository,
+        _driverOverride = driver;
 
   static const _writeTimeout = Duration(seconds: 15);
 
   final LabelRepository _labelRepository;
-  final PrinterDriver _driver;
+
+  /// Driver fixo (testes); sem ele, o driver vem do protocolo da
+  /// impressora conectada ([PrinterDriver.forProtocol]).
+  final PrinterDriver? _driverOverride;
+  PrinterDriver _driver = const TsplDriver();
 
   final _statusController =
       StreamController<PrinterConnectionStatus>.broadcast();
@@ -92,6 +96,7 @@ class LinuxUsbPrinterService implements PrinterService {
   @override
   Future<void> connect(PrinterModel printer) async {
     _setStatus(PrinterConnectionStatus.conectando);
+    _driver = _driverOverride ?? PrinterDriver.forProtocol(printer.protocolo);
     try {
       final address = printer.endereco;
       if (_isDevicePath(address)) {

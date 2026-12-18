@@ -24,12 +24,16 @@ import 'printer_service.dart';
 class WindowsUsbPrinterService implements PrinterService {
   WindowsUsbPrinterService({
     required LabelRepository labelRepository,
-    PrinterDriver driver = const TsplDriver(),
-  }) : _labelRepository = labelRepository,
-       _driver = driver;
+    PrinterDriver? driver,
+  })  : _labelRepository = labelRepository,
+        _driverOverride = driver;
 
   final LabelRepository _labelRepository;
-  final PrinterDriver _driver;
+
+  /// Driver fixo (testes); sem ele, o driver vem do protocolo da
+  /// impressora conectada ([PrinterDriver.forProtocol]).
+  final PrinterDriver? _driverOverride;
+  PrinterDriver _driver = const TsplDriver();
 
   final _statusController =
       StreamController<PrinterConnectionStatus>.broadcast();
@@ -85,6 +89,7 @@ class WindowsUsbPrinterService implements PrinterService {
   @override
   Future<void> connect(PrinterModel printer) async {
     _setStatus(PrinterConnectionStatus.conectando);
+    _driver = _driverOverride ?? PrinterDriver.forProtocol(printer.protocolo);
     try {
       final hPrinter = _openPrinter(printer.endereco);
       if (hPrinter == null) {
