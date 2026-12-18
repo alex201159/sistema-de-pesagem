@@ -24,8 +24,15 @@ class WindowsSerialScaleService implements ScaleService {
   WindowsSerialScaleService({
     SerialProtocol protocol = SerialProtocol.defaultProtocol,
     ScaleLineWeightParser weightParser = const ScaleLineWeightParser(),
+    bool demandMode = false,
   })  : _protocol = protocol,
-        _weightParser = weightParser;
+        _weightParser = weightParser,
+        // No modo demanda a balança fica muda entre os pedidos: com o
+        // timeout padrão (500 ms) cada leitura vazia seguraria o envio
+        // do próximo 05h por meio segundo.
+        _readTimeoutMs = demandMode ? 100 : 500;
+
+  final int _readTimeoutMs;
 
   static const _methodChannel = MethodChannel('pesagem_totem_serial');
   static const _eventChannel = EventChannel('pesagem_totem_serial_stream');
@@ -97,7 +104,7 @@ class WindowsSerialScaleService implements ScaleService {
       'parity': parityLabel,
       'dataBits': _protocol.dataBits,
       'stopBits': _protocol.stopBits,
-      'timeoutMs': 500,
+      'timeoutMs': _readTimeoutMs,
     }).listen(
       (event) {
         settle(() {
@@ -115,9 +122,8 @@ class WindowsSerialScaleService implements ScaleService {
       onError: (Object e, StackTrace st) {
         AppLogger.e('Erro na porta serial da balança', e, st);
         _setStatus(ScaleConnectionStatus.erro);
-        settle(() => completer.completeError(
-              ScaleException('Falha ao conectar na porta ${scale.endereco}: $e'),
-            ));
+        final detail = e is PlatformException ? (e.message ?? e.code) : '$e';
+        settle(() => completer.completeError(ScaleException(detail)));
       },
       onDone: () {
         if (_status != ScaleConnectionStatus.erro) {
@@ -140,6 +146,24 @@ class WindowsSerialScaleService implements ScaleService {
     }));
 
     return completer.future;
+  }
+
+  bool _warnedNotOpen = false;
+
+  @override
+  Future<void> sendBytes(List<int> bytes) async {
+    try {
+      final sent =
+          await _methodChannel.invokeMethod<bool>('writeSerial', Uint8List.fromList(bytes));
+      if (sent != true && !_warnedNotOpen) {
+        _warnedNotOpen = true;
+        AppLogger.w('Comando não enviado: a porta da balança não está aberta.');
+      } else if (sent == true) {
+        _warnedNotOpen = false;
+      }
+    } catch (e, st) {
+      AppLogger.e('Falha ao enviar comando para a balança', e, st);
+    }
   }
 
   @override

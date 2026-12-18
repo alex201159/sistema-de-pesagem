@@ -113,6 +113,11 @@ class UsbSerialScaleService implements ScaleService {
   }
 
   @override
+  Future<void> sendBytes(List<int> bytes) async {
+    await _port?.write(Uint8List.fromList(bytes));
+  }
+
+  @override
   Future<void> disconnect() async {
     await _dataSub?.cancel();
     _dataSub = null;

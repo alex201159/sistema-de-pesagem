@@ -90,6 +90,14 @@ class BleGatewayScaleService implements ScaleService {
     }
   }
 
+  /// O gateway BLE fala por comandos de texto do próprio firmware
+  /// (`STCFG:...`) e não há comando conhecido para repassar bytes crus à
+  /// serial da balança — o modo demanda não é suportado por ele.
+  @override
+  Future<void> sendBytes(List<int> bytes) async {
+    AppLogger.w('Modo demanda não suportado pelo gateway BLE — comando ignorado.');
+  }
+
   @override
   Future<void> disconnect() async {
     await _notifySub?.cancel();

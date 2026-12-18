@@ -27,5 +27,8 @@ class NullScaleService implements ScaleService {
   Future<void> disconnect() async {}
 
   @override
+  Future<void> sendBytes(List<int> bytes) async {}
+
+  @override
   void dispose() {}
 }

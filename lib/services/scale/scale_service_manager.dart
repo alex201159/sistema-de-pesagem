@@ -49,18 +49,26 @@ class ScaleServiceManager implements ScaleService {
   @override
   Future<void> disconnect() => _active.disconnect();
 
+  @override
+  Future<void> sendBytes(List<int> bytes) => _active.sendBytes(bytes);
+
   /// Substitui a implementação ativa por [implementation] e conecta em
   /// [scale] imediatamente, sem bloquear quem chamou (ver escopo, item
   /// 45) — falhas de conexão chegam via [connectionStatusStream], não
   /// como exceção não tratada.
-  Future<void> useImplementation(ScaleService implementation, ScaleModel scale) async {
+  ///
+  /// Retorna o erro da conexão (ou `null` se conectou), para a tela de
+  /// configuração mostrar a falha ao operador.
+  Future<Object?> useImplementation(ScaleService implementation, ScaleModel scale) async {
     await _retireActive();
     _active = implementation;
     _pipe(_active);
     try {
       await _active.connect(scale);
+      return null;
     } catch (e, st) {
       AppLogger.e('Falha ao conectar na balança recém-configurada', e, st);
+      return e;
     }
   }
 

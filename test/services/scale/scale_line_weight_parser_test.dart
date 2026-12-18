@@ -54,4 +54,9 @@ void main() {
       expect(adjusted.implicitDecimals, 3);
     });
   });
+
+  test('resposta do modo demanda <STX>00244<ETX> com o recorte padrão', () {
+    const parser = ScaleLineWeightParser(extractStart: 2, extractLength: 8, implicitDecimals: 3);
+    expect(parser.extract('\x0200244\x03'), 0.244);
+  });
 }

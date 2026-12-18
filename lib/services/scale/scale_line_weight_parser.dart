@@ -39,7 +39,8 @@ class ScaleLineWeightParser {
   /// Retorna o peso em kg extraído de [line], ou `null` se o recorte
   /// não contiver um valor numérico reconhecível.
   double? extract(String line) {
-    final value = _weightSliceWithSign(line).trim();
+    // Ignora caracteres de controle (STX, ETX...) que caem dentro do recorte.
+    final value = _weightSliceWithSign(line).replaceAll(RegExp(r'[\x00-\x1F]'), '').trim();
     if (value.isEmpty) return null;
 
     final first = value[0].toUpperCase();

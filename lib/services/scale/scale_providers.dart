@@ -31,6 +31,7 @@ final scaleServiceProvider = Provider<ScaleServiceManager>((ref) {
 
       final protocol = await settingsRepository.getScaleSerialProtocol();
       final weightParser = await settingsRepository.getScaleWeightParser();
+      final demandMode = await settingsRepository.getScaleDemandMode();
 
       final ScaleService? implementation = switch (defaultScale.tipoConexao) {
         ScaleTransportType.ble =>
@@ -38,7 +39,11 @@ final scaleServiceProvider = Provider<ScaleServiceManager>((ref) {
         ScaleTransportType.usbSerial =>
           UsbSerialScaleService(protocol: protocol, weightParser: weightParser),
         ScaleTransportType.serialPort =>
-          SerialPortScaleService.create(protocol: protocol, weightParser: weightParser),
+          SerialPortScaleService.create(
+            protocol: protocol,
+            weightParser: weightParser,
+            demandMode: demandMode,
+          ),
         ScaleTransportType.bluetoothClassic || ScaleTransportType.tcp => null,
       };
 

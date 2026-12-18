@@ -18,11 +18,16 @@ class SerialPortScaleService {
   static ScaleService create({
     required SerialProtocol protocol,
     required ScaleLineWeightParser weightParser,
+    bool demandMode = false,
   }) {
     if (Platform.isLinux) {
       return LinuxSerialScaleService(protocol: protocol, weightParser: weightParser);
     }
-    return WindowsSerialScaleService(protocol: protocol, weightParser: weightParser);
+    return WindowsSerialScaleService(
+      protocol: protocol,
+      weightParser: weightParser,
+      demandMode: demandMode,
+    );
   }
 
   static Future<List<String>> listPorts() {

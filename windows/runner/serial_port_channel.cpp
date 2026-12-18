@@ -8,6 +8,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <winioctl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -125,6 +126,9 @@ struct SerialMonitorContext {
   // contrário é o byte único que marca fim de quadro, para balanças que
   // transmitem quadros de tamanho fixo continuamente sem CR/LF.
   int terminator = -1;
+  // Bytes a enviar para a balança, escritos pela thread de leitura.
+  std::mutex write_mutex;
+  std::string pending_write;
 };
 
 SerialMonitorContext g_serial_monitor_context;
@@ -149,6 +153,10 @@ void CleanupSerialMonitor(bool notify_end) {
   }
   g_serial_monitor_context.sink.reset();
   g_serial_monitor_context.buffer.clear();
+  {
+    std::lock_guard<std::mutex> guard(g_serial_monitor_context.write_mutex);
+    g_serial_monitor_context.pending_write.clear();
+  }
   g_serial_monitor_context.worker.reset();
 }
 
@@ -214,7 +222,10 @@ void FlushDelimitedBuffer(SerialMonitorContext* context) {
           if (custom_terminator) {
             return value == terminator_byte;
           }
-          return value == '\r' || value == '\n';
+          // ETX (03h) tambem fecha a linha: balancas no modo demanda
+          // respondem <STX>peso<ETX> sem \r\n, e respostas seguidas
+          // grudariam numa linha so.
+          return value == '\r' || value == '\n' || value == '\x03';
         });
     if (separator == context->buffer.end()) {
       if (context->buffer.size() >= kDiagnosticOverflowThreshold) {
@@ -350,6 +361,27 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
           result->Success(flutter::EncodableValue(std::move(encoded_ports)));
           return;
         }
+        if (call.method_name().compare("writeSerial") == 0) {
+          // Bytes para a balança (ex.: 05h no modo demanda). Só entram na
+          // fila: quem escreve é a thread de leitura, entre uma leitura e
+          // outra — sem travar a interface nem disputar a porta.
+          const auto* bytes =
+              std::get_if<std::vector<uint8_t>>(call.arguments());
+          if (!bytes) {
+            result->Error("invalid_args", "Bytes para enviar ausentes.");
+            return;
+          }
+          if (!g_serial_monitor_context.running.load()) {
+            result->Success(flutter::EncodableValue(false));
+            return;
+          }
+          {
+            std::lock_guard<std::mutex> guard(g_serial_monitor_context.write_mutex);
+            g_serial_monitor_context.pending_write.append(bytes->begin(), bytes->end());
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
         if (call.method_name().compare("resetSerialMonitor") == 0) {
           std::lock_guard<std::mutex> guard(g_serial_monitor_mutex);
           CleanupSerialMonitor(false);
@@ -374,20 +406,27 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
               return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
                   "invalid_sink", "Falha interna ao iniciar o monitor.", nullptr);
             }
+            // Falhas de abertura vão pelo próprio stream (events->Error): um
+            // erro devolvido daqui o Flutter só registra no log, e o app
+            // achava que a porta tinha aberto (CONECTADA sem receber nada).
+            auto fail = [&events](const std::string& code,
+                                  const std::string& message)
+                -> std::unique_ptr<flutter::StreamHandlerError<flutter::EncodableValue>> {
+              events->Error(code, message);
+              return nullptr;
+            };
             std::lock_guard<std::mutex> guard(g_serial_monitor_mutex);
             CleanupSerialMonitor(true);
 
             const auto* args_map =
                 arguments ? std::get_if<flutter::EncodableMap>(arguments) : nullptr;
             if (!args_map) {
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "missing_args", "Argumentos de configuração ausentes.", nullptr);
+              return fail("missing_args", "Argumentos de configuração ausentes.");
             }
 
             auto port = ExtractString(*args_map, "port");
             if (!port) {
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "missing_port", "A porta serial não foi informada.", nullptr);
+              return fail("missing_port", "A porta serial não foi informada.");
             }
 
             const int baud_rate =
@@ -409,8 +448,7 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
               port_path = L"\\\\.\\" + port_path;
             }
             if (port_path.empty()) {
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "invalid_port_path", "Nome da porta serial inválido.", nullptr);
+              return fail("invalid_port_path", "Nome da porta serial inválido.");
             }
 
             const HANDLE handle = CreateFileW(
@@ -423,10 +461,16 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
                 nullptr);
             if (handle == INVALID_HANDLE_VALUE) {
               const DWORD last = GetLastError();
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "open_failed",
-                  "Falha ao abrir " + *port + " (Erro " + std::to_string(last) + ").",
-                  nullptr);
+              // Porta já aberta por outro programa: Erro 5 (acesso negado)
+              // nas portas comuns; os adaptadores CH340 devolvem Erro 31.
+              const bool in_use = last == ERROR_ACCESS_DENIED || last == ERROR_GEN_FAILURE;
+              return fail("open_failed",
+                          "Falha ao abrir " + *port + " (Erro " + std::to_string(last) + ")" +
+                              (in_use ? ": porta em uso por outro programa (ex.: "
+                                        "Hercules) ou adaptador USB travado - feche o "
+                                        "outro programa ou tire e recoloque o cabo USB "
+                                        "e conecte de novo."
+                                      : "."));
             }
 
             DCB dcb = {};
@@ -434,11 +478,8 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
             if (!GetCommState(handle, &dcb)) {
               const DWORD last = GetLastError();
               CloseHandle(handle);
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "state_read_failed",
-                  "Não foi possível ler o estado da porta serial: " +
-                      std::to_string(last),
-                  nullptr);
+              return fail("state_read_failed", "Não foi possível ler o estado da porta serial: " +
+                      std::to_string(last));
             }
 
             dcb.BaudRate = static_cast<DWORD>(baud_rate);
@@ -468,14 +509,69 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
             dcb.fRtsControl      = RTS_CONTROL_ENABLE;
             dcb.fAbortOnError    = FALSE;
 
-            if (!SetCommState(handle, &dcb)) {
-              const DWORD last = GetLastError();
-              CloseHandle(handle);
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "state_write_failed",
-                  "Não foi possível configurar a porta serial: " +
-                      std::to_string(last),
-                  nullptr);
+            // Alguns drivers CH340 (WCH 4.x com certos chips) recusam
+            // QUALQUER SetCommState com Erro 31, mas leem normalmente com a
+            // configuração que a porta já tem — é assim que o Hercules
+            // funciona com eles. Em vez de desistir, segue lendo com a
+            // configuração atual e avisa nos dados brutos.
+            std::string config_warning;
+            // Esses drivers recusam a configuracao de forma intermitente: a
+            // mesma chamada falha e logo depois funciona. Tenta algumas vezes.
+            bool state_ok = false;
+            DWORD state_error = 0;
+            for (int attempt = 0; attempt < 10 && !state_ok; ++attempt) {
+              state_ok = SetCommState(handle, &dcb) != FALSE;
+              if (!state_ok) {
+                state_error = GetLastError();
+                Sleep(30);
+              }
+            }
+            if (!state_ok) {
+              DCB current = {};
+              current.DCBlength = sizeof(DCB);
+              // O SetCommState manda varios IOCTLs de uma vez (velocidade,
+              // bits, controle de fluxo, caracteres especiais); basta um ser
+              // recusado pra tudo falhar. Aplica a velocidade e os bits um
+              // por um, que esses drivers costumam aceitar.
+              constexpr DWORD kSetBaudRate = CTL_CODE(
+                  FILE_DEVICE_SERIAL_PORT, 1, METHOD_BUFFERED, FILE_ANY_ACCESS);
+              constexpr DWORD kSetLineControl = CTL_CODE(
+                  FILE_DEVICE_SERIAL_PORT, 3, METHOD_BUFFERED, FILE_ANY_ACCESS);
+              ULONG baud_value = static_cast<ULONG>(baud_rate);
+              DWORD returned = 0;
+              BOOL baud_ok = FALSE;
+              for (int attempt = 0; attempt < 10 && !baud_ok; ++attempt) {
+                baud_ok = DeviceIoControl(
+                    handle, kSetBaudRate, &baud_value, sizeof(baud_value),
+                    nullptr, 0, &returned, nullptr);
+                if (!baud_ok) Sleep(30);
+              }
+              // SERIAL_LINE_CONTROL: StopBits (0=1, 2=2), Parity (0=N,
+              // 1=O, 2=E), WordLength.
+              UCHAR line_control[3] = {
+                  static_cast<UCHAR>(dcb.StopBits == TWOSTOPBITS ? 2 : 0),
+                  static_cast<UCHAR>(dcb.Parity == ODDPARITY    ? 1
+                                     : dcb.Parity == EVENPARITY ? 2
+                                                                : 0),
+                  dcb.ByteSize};
+              const BOOL line_ok = DeviceIoControl(
+                  handle, kSetLineControl, line_control, sizeof(line_control),
+                  nullptr, 0, &returned, nullptr);
+              GetCommState(handle, &current);
+              const char parity_char = current.Parity == EVENPARITY  ? 'E'
+                                       : current.Parity == ODDPARITY ? 'O'
+                                                                     : 'N';
+              const bool applied = baud_ok && line_ok;
+              config_warning =
+                  std::string(applied ? "[info] configuracao aplicada por partes"
+                                      : "[aviso] o driver da porta recusou a configuracao") +
+                  " (SetCommState Erro " + std::to_string(state_error) +
+                  (baud_ok ? "" : ", velocidade recusada") +
+                  (line_ok ? "" : ", bits/paridade recusados") +
+                  "); porta agora em: " +
+                  std::to_string(current.BaudRate) + " " +
+                  std::to_string(current.ByteSize) + parity_char +
+                  (current.StopBits == TWOSTOPBITS ? "2" : "1");
             }
 
             COMMTIMEOUTS timeouts = {};
@@ -485,11 +581,8 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
             if (!SetCommTimeouts(handle, &timeouts)) {
               const DWORD last = GetLastError();
               CloseHandle(handle);
-              return std::make_unique<flutter::StreamHandlerError<flutter::EncodableValue>>(
-                  "timeout_failed",
-                  "Não foi possível configurar o timeout serial: " +
-                      std::to_string(last),
-                  nullptr);
+              return fail("timeout_failed", "Não foi possível configurar o timeout serial: " +
+                      std::to_string(last));
             }
 
             PurgeComm(handle, PURGE_RXCLEAR | PURGE_TXCLEAR);
@@ -499,12 +592,38 @@ void RegisterSerialPortChannels(flutter::FlutterEngine* engine, HWND hwnd) {
             g_serial_monitor_context.buffer.clear();
             g_serial_monitor_context.terminator = frame_terminator_code;
             g_serial_monitor_context.sink = std::move(events);
+            if (!config_warning.empty()) {
+              PostLineEvent(config_warning);
+            }
 
             auto* context = &g_serial_monitor_context;
             context->worker = std::make_unique<std::thread>([context]() {
               constexpr size_t kTempBufferSize = 256;
               char temp_buffer[kTempBufferSize];
               while (context->running.load()) {
+                std::string to_write;
+                {
+                  std::lock_guard<std::mutex> guard(context->write_mutex);
+                  to_write.swap(context->pending_write);
+                }
+                if (!to_write.empty()) {
+                  DWORD written = 0;
+                  const BOOL write_ok =
+                      WriteFile(context->handle, to_write.data(),
+                                static_cast<DWORD>(to_write.size()), &written, nullptr);
+                  std::string hex;
+                  for (unsigned char byte : to_write) {
+                    constexpr char kHex[] = "0123456789ABCDEF";
+                    if (!hex.empty()) hex += ' ';
+                    hex += kHex[byte >> 4];
+                    hex += kHex[byte & 0x0F];
+                  }
+                  // Envio é interno: só aparece nos dados brutos se falhar.
+                  if (!write_ok || written != to_write.size()) {
+                    PostLineEvent("[falha ao enviar] " + hex + " (Erro " +
+                                  std::to_string(GetLastError()) + ")");
+                  }
+                }
                 DWORD bytes_read = 0;
                 const BOOL success = ReadFile(
                     context->handle,

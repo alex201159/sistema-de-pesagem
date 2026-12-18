@@ -61,6 +61,13 @@ class SettingsKeys {
   static const String scaleWeightExtractLength = 'scale_weight_extract_length';
   static const String scaleWeightImplicitDecimals =
       'scale_weight_implicit_decimals';
+
+  /// Modo demanda: a balança só manda o peso quando recebe 05h (ENQ).
+  static const String scaleDemandMode = 'scale_demand_mode';
+
+  /// Data (aaaa-mm-dd) da última etiqueta de teste impressa na
+  /// primeira abertura do dia (ver `DailyTestPrintService`).
+  static const String dailyTestPrintDate = 'daily_test_print_date';
 }
 
 /// Persistência de configurações do aplicativo (tabela `app_settings`,
@@ -156,6 +163,15 @@ class SettingsRepository {
           await getInt(SettingsKeys.scaleSerialDataBits) ?? defaults.dataBits,
     );
   }
+
+  /// Modo demanda da balança (ver `WeighingController`): em vez de
+  /// transmitir o peso continuamente, a balança responde a cada 05h
+  /// (ENQ) recebido.
+  Future<bool> getScaleDemandMode() async =>
+      await getBool(SettingsKeys.scaleDemandMode) ?? false;
+
+  Future<void> setScaleDemandMode(bool value) =>
+      setBool(SettingsKeys.scaleDemandMode, value);
 
   Future<void> setScaleSerialProtocol(SerialProtocol protocol) async {
     await setInt(SettingsKeys.scaleSerialBaud, protocol.baud);

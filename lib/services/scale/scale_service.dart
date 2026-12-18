@@ -37,6 +37,10 @@ abstract class ScaleService {
 
   Future<void> disconnect();
 
+  /// Envia bytes crus para a balança — ex.: 05h (ENQ) pedindo o peso no
+  /// modo demanda. Sem balança conectada, não faz nada.
+  Future<void> sendBytes(List<int> bytes);
+
   /// Libera recursos internos (streams, timers, conexões). Chamado pelo
   /// [ScaleServiceManager] ao trocar de implementação e pelos
   /// providers ao serem descartados (ver escopo, item 10 — trocar a

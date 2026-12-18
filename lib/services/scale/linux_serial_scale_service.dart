@@ -139,12 +139,27 @@ class LinuxSerialScaleService implements ScaleService {
     ];
   }
 
+  /// Porta aberta (ex.: /dev/ttyUSB0), para [sendBytes].
+  String? _portPath;
+
+  @override
+  Future<void> sendBytes(List<int> bytes) async {
+    final path = _portPath;
+    if (path == null) return;
+    try {
+      await File(path).writeAsBytes(bytes, mode: FileMode.append, flush: true);
+    } catch (e, st) {
+      AppLogger.e("Falha ao enviar comando para a balança em $path", e, st);
+    }
+  }
+
   @override
   Future<void> connect(ScaleModel scale) async {
     _setStatus(ScaleConnectionStatus.conectando);
     await _stopReader();
 
     final port = scale.endereco;
+    _portPath = port;
     try {
       final stty = await Process.run('stty', _sttyArgs(port))
           .timeout(const Duration(seconds: 5));

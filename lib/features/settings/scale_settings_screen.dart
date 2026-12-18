@@ -6,6 +6,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:usb_serial/usb_serial.dart';
 
+import '../../core/errors/app_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_dimensions.dart';
 import '../../core/utils/app_logger.dart';
@@ -39,6 +40,9 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
   SerialProtocol _protocol = SerialProtocol.defaultProtocol;
   ScaleLineWeightParser _weightParser = const ScaleLineWeightParser();
 
+  /// Modo demanda: a balança só manda o peso quando recebe 05h (ENQ).
+  bool _demandMode = false;
+
   bool _scanning = false;
   bool _connecting = false;
   String? _connectingEndereco;
@@ -70,16 +74,39 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
     });
   }
 
+  /// Salva na hora: a tela de pesagem lê a opção ao abrir. O tempo de
+  /// leitura da porta (mais curto no modo demanda) só muda ao conectar
+  /// de novo.
+  Future<void> _setDemandMode(bool value) async {
+    setState(() => _demandMode = value);
+    await ref.read(settingsRepositoryProvider).setScaleDemandMode(value);
+  }
+
+  /// Salva na hora: sair da tela sem clicar em CONECTAR não perde a
+  /// velocidade escolhida. A porta só usa a nova configuração depois de
+  /// conectar de novo.
+  Future<void> _setProtocol(SerialProtocol value) async {
+    setState(() => _protocol = value);
+    await ref.read(settingsRepositoryProvider).setScaleSerialProtocol(value);
+  }
+
+  Future<void> _setWeightParser(ScaleLineWeightParser value) async {
+    setState(() => _weightParser = value);
+    await ref.read(settingsRepositoryProvider).setScaleWeightParser(value);
+  }
+
   Future<void> _load() async {
     final settings = ref.read(settingsRepositoryProvider);
     final scaleRepo = ref.read(scaleRepositoryProvider);
     final protocol = await settings.getScaleSerialProtocol();
     final weightParser = await settings.getScaleWeightParser();
+    final demandMode = await settings.getScaleDemandMode();
     final defaultScale = await scaleRepo.getDefault();
     if (!mounted) return;
     setState(() {
       _protocol = protocol;
       _weightParser = weightParser;
+      _demandMode = demandMode;
       if (defaultScale != null) {
         _transport = defaultScale.tipoConexao;
         _connectedEndereco = defaultScale.endereco;
@@ -133,6 +160,7 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
       final settings = ref.read(settingsRepositoryProvider);
       await settings.setScaleSerialProtocol(_protocol);
       await settings.setScaleWeightParser(_weightParser);
+      await settings.setScaleDemandMode(_demandMode);
 
       final scale = ScaleModel(
         nome: nome,
@@ -144,23 +172,34 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
       await ref.read(scaleRepositoryProvider).save(scale);
 
       final implementation = switch (_transport) {
-        ScaleTransportType.ble =>
-          BleGatewayScaleService(protocol: _protocol, weightParser: _weightParser),
-        ScaleTransportType.serialPort =>
-          SerialPortScaleService.create(protocol: _protocol, weightParser: _weightParser),
+        ScaleTransportType.ble => BleGatewayScaleService(
+          protocol: _protocol,
+          weightParser: _weightParser,
+        ),
+        ScaleTransportType.serialPort => SerialPortScaleService.create(
+          protocol: _protocol,
+          weightParser: _weightParser,
+          demandMode: _demandMode,
+        ),
         _ => UsbSerialScaleService(protocol: _protocol, weightParser: _weightParser),
       };
-      await ref.read(scaleServiceProvider).useImplementation(implementation, scale);
+      final error = await ref.read(scaleServiceProvider).useImplementation(implementation, scale);
+      if (error != null) throw error;
       if (mounted) setState(() => _connectedEndereco = endereco);
     } catch (e, st) {
       AppLogger.e('Falha ao conectar na balança configurada', e, st);
-      await ref.read(auditRepositoryProvider).insert(AuditLogModel(
-            dataHora: DateTime.now(),
-            tipo: AuditEventType.falhaBalanca,
-            descricao: 'Falha ao conectar em "$nome" ($endereco)',
-            detalhes: e.toString(),
-          ));
-      if (mounted) setState(() => _error = 'Falha ao conectar: $e');
+      await ref
+          .read(auditRepositoryProvider)
+          .insert(
+            AuditLogModel(
+              dataHora: DateTime.now(),
+              tipo: AuditEventType.falhaBalanca,
+              descricao: 'Falha ao conectar em "$nome" ($endereco)',
+              detalhes: e.toString(),
+            ),
+          );
+      final msg = e is AppException ? e.message : '$e';
+      if (mounted) setState(() => _error = 'Falha ao conectar: $msg');
     } finally {
       if (mounted) setState(() => _connecting = false);
     }
@@ -187,8 +226,8 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
                       level: s == ScaleConnectionStatus.conectada
                           ? StatusLevel.ok
                           : s == ScaleConnectionStatus.erro
-                              ? StatusLevel.error
-                              : StatusLevel.warning,
+                          ? StatusLevel.error
+                          : StatusLevel.warning,
                     ),
                     loading: () => const StatusIndicator(label: '...', level: StatusLevel.info),
                     error: (_, _) => const StatusIndicator(label: 'ERRO', level: StatusLevel.error),
@@ -225,7 +264,9 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
                   RadioListTile(
                     value: ScaleTransportType.serialPort,
                     title: Text('Porta Serial'),
-                    subtitle: Text('Adaptador USB-serial (/dev/ttyUSB*) ou UART da placa (/dev/ttyS*)'),
+                    subtitle: Text(
+                      'Adaptador USB-serial (/dev/ttyUSB*) ou UART da placa (/dev/ttyS*)',
+                    ),
                   ),
                   RadioListTile(
                     value: ScaleTransportType.ble,
@@ -249,14 +290,20 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
           const SizedBox(height: AppDimensions.spaceSm),
           _SerialProtocolFields(
             protocol: _protocol,
-            onChanged: (p) => setState(() => _protocol = p),
+            onChanged: _setProtocol,
+          ),
+          const SizedBox(height: AppDimensions.spaceSm),
+          _DemandModeTile(
+            enabled: _demandMode,
+            onChanged: _setDemandMode,
+            onRequestWeight: () => ref.read(scaleServiceProvider).sendBytes(const [0x05]),
           ),
           const SizedBox(height: AppDimensions.spaceLg),
           Text('RECORTE DO PESO NA LINHA', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: AppDimensions.spaceSm),
           _WeightExtractionFields(
             parser: _weightParser,
-            onChanged: (p) => setState(() => _weightParser = p),
+            onChanged: _setWeightParser,
           ),
           const SizedBox(height: AppDimensions.spaceLg),
           Text('DADOS BRUTOS RECEBIDOS', style: Theme.of(context).textTheme.bodySmall),
@@ -274,17 +321,21 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.scale),
-                  title: Text(result.device.platformName.isNotEmpty
-                      ? result.device.platformName
-                      : result.device.remoteId.str),
+                  title: Text(
+                    result.device.platformName.isNotEmpty
+                        ? result.device.platformName
+                        : result.device.remoteId.str,
+                  ),
                   subtitle: Text(result.device.remoteId.str),
                   trailing: FilledButton(
-                    onPressed: _connecting ? null : () => _connect(
-                          result.device.remoteId.str,
-                          result.device.platformName.isNotEmpty
-                              ? result.device.platformName
-                              : 'Balança BLE',
-                        ),
+                    onPressed: _connecting
+                        ? null
+                        : () => _connect(
+                            result.device.remoteId.str,
+                            result.device.platformName.isNotEmpty
+                                ? result.device.platformName
+                                : 'Balança BLE',
+                          ),
                     child: _connecting && _connectingEndereco == result.device.remoteId.str
                         ? const SizedBox(
                             width: 16,
@@ -303,41 +354,46 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
             ),
             const SizedBox(height: AppDimensions.spaceSm),
             for (final port in _serialPorts)
-              Builder(builder: (context) {
-                final isConnected =
-                    port == _connectedEndereco && status.value == ScaleConnectionStatus.conectada;
-                return Card(
-                  color: isConnected ? AppColors.primary.withValues(alpha: 0.12) : null,
-                  shape: isConnected
-                      ? RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-                          side: const BorderSide(color: AppColors.primary, width: 2),
-                        )
-                      : null,
-                  child: ListTile(
-                    leading: Icon(
-                      isConnected ? Icons.check_circle : Icons.settings_input_component,
-                      color: isConnected ? AppColors.statusOk : null,
-                    ),
-                    title: Text(port),
-                    trailing: isConnected
-                        ? const Text(
-                            'CONECTADA',
-                            style: TextStyle(color: AppColors.statusOk, fontWeight: FontWeight.bold),
+              Builder(
+                builder: (context) {
+                  final isConnected =
+                      port == _connectedEndereco && status.value == ScaleConnectionStatus.conectada;
+                  return Card(
+                    color: isConnected ? AppColors.primary.withValues(alpha: 0.12) : null,
+                    shape: isConnected
+                        ? RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                            side: const BorderSide(color: AppColors.primary, width: 2),
                           )
-                        : FilledButton(
-                            onPressed: _connecting ? null : () => _connect(port, port),
-                            child: _connecting && _connectingEndereco == port
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Text('CONECTAR'),
-                          ),
-                  ),
-                );
-              }),
+                        : null,
+                    child: ListTile(
+                      leading: Icon(
+                        isConnected ? Icons.check_circle : Icons.settings_input_component,
+                        color: isConnected ? AppColors.statusOk : null,
+                      ),
+                      title: Text(port),
+                      trailing: isConnected
+                          ? const Text(
+                              'CONECTADA',
+                              style: TextStyle(
+                                color: AppColors.statusOk,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            )
+                          : FilledButton(
+                              onPressed: _connecting ? null : () => _connect(port, port),
+                              child: _connecting && _connectingEndereco == port
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text('CONECTAR'),
+                            ),
+                    ),
+                  );
+                },
+              ),
           ] else ...[
             FilledButton.icon(
               icon: const Icon(Icons.usb),
@@ -352,7 +408,9 @@ class _ScaleSettingsScreenState extends ConsumerState<ScaleSettingsScreen> {
                   title: Text(device.productName ?? device.deviceName),
                   subtitle: Text(device.deviceName),
                   trailing: FilledButton(
-                    onPressed: _connecting ? null : () => _connect(device.deviceName, device.productName ?? 'Balança USB'),
+                    onPressed: _connecting
+                        ? null
+                        : () => _connect(device.deviceName, device.productName ?? 'Balança USB'),
                     child: _connecting && _connectingEndereco == device.deviceName
                         ? const SizedBox(
                             width: 16,
@@ -383,6 +441,7 @@ class _SerialProtocolFields extends StatelessWidget {
       runSpacing: AppDimensions.spaceSm,
       children: [
         DropdownMenu<int>(
+          key: ValueKey('baud-${protocol.baud}'),
           label: const Text('Baud'),
           initialSelection: protocol.baud,
           dropdownMenuEntries: SerialProtocol.bauds
@@ -390,16 +449,19 @@ class _SerialProtocolFields extends StatelessWidget {
               .toList(),
           onSelected: (v) {
             if (v != null) {
-              onChanged(SerialProtocol(
-                baud: v,
-                parity: protocol.parity,
-                stopBits: protocol.stopBits,
-                dataBits: protocol.dataBits,
-              ));
+              onChanged(
+                SerialProtocol(
+                  baud: v,
+                  parity: protocol.parity,
+                  stopBits: protocol.stopBits,
+                  dataBits: protocol.dataBits,
+                ),
+              );
             }
           },
         ),
         DropdownMenu<String>(
+          key: ValueKey('parity-${protocol.parity}'),
           label: const Text('Paridade'),
           initialSelection: protocol.parity,
           dropdownMenuEntries: List.generate(
@@ -411,16 +473,19 @@ class _SerialProtocolFields extends StatelessWidget {
           ),
           onSelected: (v) {
             if (v != null) {
-              onChanged(SerialProtocol(
-                baud: protocol.baud,
-                parity: v,
-                stopBits: protocol.stopBits,
-                dataBits: protocol.dataBits,
-              ));
+              onChanged(
+                SerialProtocol(
+                  baud: protocol.baud,
+                  parity: v,
+                  stopBits: protocol.stopBits,
+                  dataBits: protocol.dataBits,
+                ),
+              );
             }
           },
         ),
         DropdownMenu<int>(
+          key: ValueKey('stop-${protocol.stopBits}'),
           label: const Text('Stop bits'),
           initialSelection: protocol.stopBits,
           dropdownMenuEntries: SerialProtocol.stopBitOptions
@@ -428,16 +493,19 @@ class _SerialProtocolFields extends StatelessWidget {
               .toList(),
           onSelected: (v) {
             if (v != null) {
-              onChanged(SerialProtocol(
-                baud: protocol.baud,
-                parity: protocol.parity,
-                stopBits: v,
-                dataBits: protocol.dataBits,
-              ));
+              onChanged(
+                SerialProtocol(
+                  baud: protocol.baud,
+                  parity: protocol.parity,
+                  stopBits: v,
+                  dataBits: protocol.dataBits,
+                ),
+              );
             }
           },
         ),
         DropdownMenu<int>(
+          key: ValueKey('data-${protocol.dataBits}'),
           label: const Text('Data bits'),
           initialSelection: protocol.dataBits,
           dropdownMenuEntries: SerialProtocol.dataBitOptions
@@ -445,12 +513,14 @@ class _SerialProtocolFields extends StatelessWidget {
               .toList(),
           onSelected: (v) {
             if (v != null) {
-              onChanged(SerialProtocol(
-                baud: protocol.baud,
-                parity: protocol.parity,
-                stopBits: protocol.stopBits,
-                dataBits: v,
-              ));
+              onChanged(
+                SerialProtocol(
+                  baud: protocol.baud,
+                  parity: protocol.parity,
+                  stopBits: protocol.stopBits,
+                  dataBits: v,
+                ),
+              );
             }
           },
         ),
@@ -518,6 +588,12 @@ class _WeightExtractionFields extends StatelessWidget {
 /// posição/tamanho/casas decimais vendo o efeito imediatamente, mesmo
 /// quando o recorte atual ainda não extrai um peso válido (ver escopo,
 /// item 12).
+/// Mostra caracteres de controle (STX, ETX, CR...) como símbolos de um
+/// caractere só (␂ ␃ ␍), sem mudar as posições usadas no recorte.
+String _visible(String line) => String.fromCharCodes(
+  line.runes.map((c) => c < 0x20 ? 0x2400 + c : c),
+);
+
 class _RawDataPanel extends StatelessWidget {
   const _RawDataPanel({required this.lines, required this.parser});
 
@@ -538,8 +614,10 @@ class _RawDataPanel extends StatelessWidget {
       );
     }
 
-    final latest = lines.first;
-    final weight = parser.extract(latest);
+    // Linhas entre colchetes ("[enviado] 05", "[aviso] ...") são
+    // diagnósticos do próprio app, não dados da balança.
+    final latest = lines.where((l) => !l.startsWith('[')).firstOrNull;
+    final weight = latest == null ? null : parser.extract(latest);
 
     return Card(
       child: Padding(
@@ -547,24 +625,28 @@ class _RawDataPanel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              weight != null
-                  ? 'Peso extraído da última linha: ${weight.toStringAsFixed(3)} kg'
-                  : 'O recorte atual não encontrou um peso nesta linha.',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: weight != null ? AppColors.statusOk : AppColors.statusError,
+            if (latest == null)
+              const Text('Aguardando dados da balança...')
+            else ...[
+              Text(
+                weight != null
+                    ? 'Peso extraído da última linha: ${weight.toStringAsFixed(3)} kg'
+                    : 'O recorte atual não encontrou um peso nesta linha.',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: weight != null ? AppColors.statusOk : AppColors.statusError,
+                ),
               ),
-            ),
-            const SizedBox(height: AppDimensions.spaceSm),
-            _HighlightedLine(line: latest, parser: parser),
+              const SizedBox(height: AppDimensions.spaceSm),
+              _HighlightedLine(line: latest, parser: parser),
+            ],
             const Divider(height: AppDimensions.spaceLg),
             SizedBox(
               height: 160,
               child: ListView.builder(
                 itemCount: lines.length,
                 itemBuilder: (context, index) => Text(
-                  lines[index],
+                  _visible(lines[index]),
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                 ),
               ),
@@ -589,22 +671,68 @@ class _HighlightedLine extends StatelessWidget {
 
     return RichText(
       text: TextSpan(
-        style: const TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 14,
-          color: AppColors.textPrimary,
-        ),
+        style: const TextStyle(fontFamily: 'monospace', fontSize: 14, color: AppColors.textPrimary),
         children: [
-          TextSpan(text: line.substring(0, start)),
+          TextSpan(text: _visible(line.substring(0, start))),
           TextSpan(
-            text: line.substring(start, end),
+            text: _visible(line.substring(start, end)),
             style: const TextStyle(
               backgroundColor: AppColors.accent,
               fontWeight: FontWeight.bold,
               color: Colors.white,
             ),
           ),
-          TextSpan(text: line.substring(end)),
+          TextSpan(text: _visible(line.substring(end))),
+        ],
+      ),
+    );
+  }
+}
+
+/// Modo demanda: algumas balanças só mandam o peso quando recebem 05h
+/// (ENQ). Ligado, a tela de pesagem pede o peso enquanto um produto por
+/// kg estiver selecionado; o botão pede uma leitura para conferir os
+/// dados brutos e ajustar o recorte.
+class _DemandModeTile extends StatelessWidget {
+  const _DemandModeTile({
+    required this.enabled,
+    required this.onChanged,
+    required this.onRequestWeight,
+  });
+
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+  final VoidCallback onRequestWeight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            value: enabled,
+            onChanged: onChanged,
+            title: const Text('Modo demanda (envia 05h pedindo o peso)'),
+            subtitle: const Text(
+              'Para balanças que só mandam o peso quando recebem 05h. Ao '
+              'selecionar um produto por kg, o sistema pede o peso até a '
+              'etiqueta sair. Depois de ligar ou desligar, clique em '
+              'CONECTAR de novo na balança.',
+            ),
+          ),
+          if (enabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.send),
+                  label: const Text('PEDIR PESO (05h)'),
+                  onPressed: onRequestWeight,
+                ),
+              ),
+            ),
         ],
       ),
     );
