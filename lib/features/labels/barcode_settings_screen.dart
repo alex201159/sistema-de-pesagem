@@ -19,6 +19,7 @@ class BarcodeSettingsScreen extends ConsumerWidget {
   static const _samplePricePerKg = 42.90;
   static const _sampleWeightKg = 0.485;
   static const _sampleTotal = 20.81;
+  static const _prefixes = ['2', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29'];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -40,6 +41,37 @@ class BarcodeSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(AppDimensions.spaceLg),
         children: [
+          Text('PREFIXO', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: AppDimensions.spaceSm),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppDimensions.spaceMd),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: AppDimensions.spaceSm,
+                    runSpacing: AppDimensions.spaceSm,
+                    children: _prefixes.map((p) {
+                      return ChoiceChip(
+                        label: Text(p),
+                        selected: config.prefix == p,
+                        onSelected: (_) => controller.updatePrefix(p),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: AppDimensions.spaceSm),
+                  Text(
+                    'Formato: prefixo ${config.prefix} + código (${config.productDigits} dígitos) '
+                    '+ valor (${config.valueDigits} dígitos) + dígito verificador. '
+                    'Use 2 para o mesmo formato das balanças (2 000002 02194 0).',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppDimensions.spaceLg),
           Text('CÓDIGO DO PRODUTO', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: AppDimensions.spaceSm),
           Card(

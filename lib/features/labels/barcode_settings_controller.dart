@@ -23,6 +23,11 @@ class BarcodeSettingsController extends StateNotifier<BarcodeConfigModel> {
     await _settingsRepository.setBarcodeConfig(state);
   }
 
+  Future<void> updatePrefix(String prefix) async {
+    state = state.copyWith(prefix: prefix);
+    await _settingsRepository.setBarcodeConfig(state);
+  }
+
   Future<void> updateValueType(BarcodeValueType type) async {
     state = state.copyWith(valueType: type);
     await _settingsRepository.setBarcodeConfig(state);

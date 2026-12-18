@@ -113,4 +113,13 @@ void main() {
     expect(barcode.substring(2, 7), '34567'); // código truncado
     expect(barcode.substring(7, 12), '34567'); // total em centavos truncado
   });
+
+  test('prefixo 2 + código de 6 dígitos: mesmo formato da balança (2 000002 02194 0)', () {
+    const config = BarcodeConfigModel(prefix: '2', productDigits: 6);
+    final barcode = service.build(
+      config,
+      const BarcodeInput(productCode: '2', pricePerKg: 10, total: 21.94, weightKg: 1),
+    );
+    expect(barcode, '2000002021940');
+  });
 }

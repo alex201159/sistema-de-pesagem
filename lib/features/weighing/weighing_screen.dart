@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -16,14 +17,123 @@ import 'weighing_controller.dart';
 ///
 /// Seleção do produto por código/pesquisa, peso ao vivo da balança com
 /// indicação de estabilidade, preço/kg, total e impressão da etiqueta.
-class WeighingScreen extends ConsumerWidget {
+class WeighingScreen extends ConsumerStatefulWidget {
   const WeighingScreen({super.key});
 
+  /// Nome da rota: o app abre direto nesta tela e o modo totem volta
+  /// para ela após inatividade.
+  static const routeName = '/pesagem';
+
+  static Route<void> route() => MaterialPageRoute(
+        settings: const RouteSettings(name: routeName),
+        builder: (_) => const WeighingScreen(),
+      );
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WeighingScreen> createState() => _WeighingScreenState();
+}
+
+class _WeighingScreenState extends ConsumerState<WeighingScreen> {
+  /// Recebe as teclas do teclado físico (pensado para um teclado só
+  /// numérico) na tela inteira — com ou sem o campo de código focado.
+  final _keyboardFocus = FocusNode(debugLabel: 'weighing-keyboard');
+
+  static final _digitKeys = {
+    LogicalKeyboardKey.digit0: '0',
+    LogicalKeyboardKey.digit1: '1',
+    LogicalKeyboardKey.digit2: '2',
+    LogicalKeyboardKey.digit3: '3',
+    LogicalKeyboardKey.digit4: '4',
+    LogicalKeyboardKey.digit5: '5',
+    LogicalKeyboardKey.digit6: '6',
+    LogicalKeyboardKey.digit7: '7',
+    LogicalKeyboardKey.digit8: '8',
+    LogicalKeyboardKey.digit9: '9',
+    LogicalKeyboardKey.numpad0: '0',
+    LogicalKeyboardKey.numpad1: '1',
+    LogicalKeyboardKey.numpad2: '2',
+    LogicalKeyboardKey.numpad3: '3',
+    LogicalKeyboardKey.numpad4: '4',
+    LogicalKeyboardKey.numpad5: '5',
+    LogicalKeyboardKey.numpad6: '6',
+    LogicalKeyboardKey.numpad7: '7',
+    LogicalKeyboardKey.numpad8: '8',
+    LogicalKeyboardKey.numpad9: '9',
+  };
+
+  @override
+  void dispose() {
+    _keyboardFocus.dispose();
+    super.dispose();
+  }
+
+  /// Teclas tratadas aqui são consumidas (`handled`) e não chegam ao
+  /// campo de código — sem digitar duas vezes. Letras seguem para o
+  /// campo normalmente (busca por nome com teclado completo).
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final controller = ref.read(weighingControllerProvider.notifier);
+    final state = ref.read(weighingControllerProvider);
+    final key = event.logicalKey;
+
+    final digit = _digitKeys[key];
+    if (digit != null) {
+      state.porUnidade
+          ? controller.appendQuantityDigit(digit)
+          : controller.appendDigit(digit);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      // Segurar o Enter não pode imprimir duas etiquetas.
+      if (event is KeyDownEvent) _onEnter();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.backspace) {
+      controller.backspace();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      controller.cancelInput();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _onEnter() =>
+      _handleEnter(context, ref.read(weighingControllerProvider.notifier));
+
+  /// Mantém o teclado físico funcionando quando o foco se perde (ex.: o
+  /// campo de código some ao selecionar um produto por unidade, ou
+  /// depois de tocar num botão) — exceto com outra tela/popup por cima.
+  void _keepKeyboardFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _keyboardFocus.hasFocus) return;
+      if (ModalRoute.of(context)?.isCurrent ?? true) {
+        _keyboardFocus.requestFocus();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(weighingControllerProvider);
     final controller = ref.read(weighingControllerProvider.notifier);
+    _keepKeyboardFocus();
 
+    return Focus(
+      focusNode: _keyboardFocus,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: _buildScaffold(context, state, controller),
+    );
+  }
+
+  Widget _buildScaffold(
+    BuildContext context,
+    WeighingState state,
+    WeighingController controller,
+  ) {
     return Scaffold(
       backgroundColor: AppColors.weighingBackground,
       appBar: AppBar(
@@ -161,6 +271,9 @@ class _LandscapeBody extends StatelessWidget {
             flex: 62,
             child: LayoutBuilder(
               builder: (context, constraints) {
+                // Tela baixa (ex.: 1280x720) no papel contínuo: produto
+                // e preços mais baixos, para caber visor + cupom.
+                final compact = state.modoCupom && constraints.maxHeight < 760;
                 return Stack(
                   children: [
                     Column(
@@ -170,17 +283,26 @@ class _LandscapeBody extends StatelessWidget {
                         _ProductPanel(
                           product: state.selectedProduct,
                           onChange: controller.clearProduct,
+                          height: compact ? 80 : 104,
                         ),
                         const SizedBox(height: AppDimensions.spaceMd),
-                        Expanded(child: _WeightDisplay(state: state)),
+                        // No papel contínuo, visor e cupom dividem o
+                        // espaço que sobra — com altura fixa no cupom o
+                        // visor ficava sem espaço e estourava a tela.
+                        Expanded(
+                          flex: state.modoCupom ? 4 : 1,
+                          child: _WeightDisplay(state: state),
+                        ),
                         const SizedBox(height: AppDimensions.spaceMd),
-                        _PriceRow(state: state),
+                        _PriceRow(state: state, height: compact ? 96 : 124),
                         if (state.modoCupom) ...[
                           const SizedBox(height: AppDimensions.spaceMd),
-                          _ReceiptPanel(
-                            state: state,
-                            controller: controller,
-                            listHeight: 150,
+                          Expanded(
+                            flex: 5,
+                            child: _ReceiptPanel(
+                              state: state,
+                              controller: controller,
+                            ),
                           ),
                         ],
                       ],
@@ -284,7 +406,13 @@ class _Banners extends StatelessWidget {
 /// a digitar o código; com produto, um cartão claro com código, nome e
 /// preço, e o botão para trocar.
 class _ProductPanel extends StatelessWidget {
-  const _ProductPanel({required this.product, required this.onChange});
+  const _ProductPanel({
+    required this.product,
+    required this.onChange,
+    this.height = 104,
+  });
+
+  final double height;
 
   final ProductModel? product;
   final VoidCallback onChange;
@@ -294,7 +422,7 @@ class _ProductPanel extends StatelessWidget {
     final product = this.product;
     if (product == null) {
       return Container(
-        height: 104,
+        height: height,
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceLg),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
@@ -339,7 +467,7 @@ class _ProductPanel extends StatelessWidget {
 
     final unit = product.unidade == AppConstants.defaultUnitUnit ? 'un' : 'kg';
     return Container(
-      height: 104,
+      height: height,
       padding: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceLg),
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -579,14 +707,16 @@ class _StatusPill extends StatelessWidget {
 
 /// Preço unitário e total lado a lado — o total em destaque.
 class _PriceRow extends StatelessWidget {
-  const _PriceRow({required this.state});
+  const _PriceRow({required this.state, this.height = 124});
+
+  final double height;
 
   final WeighingState state;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 124,
+      height: height,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -844,18 +974,19 @@ class _Keypad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void onEnter() => _handleEnter(context, controller);
     return Center(
       child: state.porUnidade
           ? NumericKeyboard(
               onDigit: controller.appendQuantityDigit,
               onClear: controller.clearQuantityInput,
-              onConfirm: () {},
+              onConfirm: onEnter,
               keySize: keySize,
             )
           : NumericKeyboard(
               onDigit: controller.appendDigit,
               onClear: controller.clearInput,
-              onConfirm: controller.confirmSelection,
+              onConfirm: onEnter,
               keySize: keySize,
             ),
     );
@@ -1031,12 +1162,23 @@ class _PrintButton extends StatelessWidget {
     );
   }
 
-  Future<void> _openComandaDialog(BuildContext context) {
-    return showDialog<void>(
-      context: context,
-      builder: (_) => const _ComandaDialog(),
-    );
-  }
+}
+
+/// Enter do teclado físico ou OK do teclado da tela — mesma ação nos
+/// dois (ver [WeighingController.handleEnter]).
+Future<void> _handleEnter(
+  BuildContext context,
+  WeighingController controller,
+) async {
+  final needsComanda = await controller.handleEnter();
+  if (needsComanda && context.mounted) await _openComandaDialog(context);
+}
+
+Future<void> _openComandaDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => const _ComandaDialog(),
+  );
 }
 
 /// Popup pedido ao confirmar o produto quando o totem está em modo
@@ -1259,12 +1401,22 @@ class _ReceiptPanel extends StatelessWidget {
   const _ReceiptPanel({
     required this.state,
     required this.controller,
-    required this.listHeight,
+    this.listHeight,
   });
 
   final WeighingState state;
   final WeighingController controller;
-  final double listHeight;
+
+  /// Altura fixa da lista (retrato, dentro da rolagem). Nula: a lista
+  /// ocupa o espaço que sobrar no painel (paisagem).
+  final double? listHeight;
+
+  Widget _sizedList(Widget list) {
+    final height = listHeight;
+    return height == null
+        ? Expanded(child: list)
+        : SizedBox(height: height, child: list);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1283,7 +1435,9 @@ class _ReceiptPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(child: _SectionLabel('CUPOM (PAPEL CONTÍNUO)')),
+              const Expanded(
+                child: _SectionLabel('CUPOM (PAPEL CONTÍNUO) · ENTER 2X FINALIZA'),
+              ),
               if (items.isNotEmpty)
                 TextButton(
                   style: TextButton.styleFrom(
@@ -1294,9 +1448,8 @@ class _ReceiptPanel extends StatelessWidget {
                 ),
             ],
           ),
-          SizedBox(
-            height: listHeight,
-            child: items.isEmpty
+          _sizedList(
+            items.isEmpty
                 ? const Center(
                     child: Text(
                       'Pese e adicione os produtos ao cupom.',

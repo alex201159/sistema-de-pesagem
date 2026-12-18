@@ -17,6 +17,7 @@ import '../../data/repositories/product_repository.dart';
 import '../../data/repositories/repository_providers.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/weighing_repository.dart';
+import '../../data/models/barcode_config_model.dart';
 import '../../services/barcode/barcode_service.dart';
 import '../../services/printer/drivers/escpos_receipt_driver.dart';
 import '../../services/printer/print_queue_service.dart';
@@ -26,7 +27,6 @@ import '../../services/printer/receipt_printer_service.dart';
 import '../../services/scale/scale_providers.dart';
 import '../../services/scale/scale_service.dart';
 import '../../services/scale/weight_stability_service.dart';
-import '../labels/barcode_settings_controller.dart';
 
 /// Estado de exibição da balança na tela principal
 /// (ver escopo, item 11): SEM BALANÇA, CONECTANDO, CONECTADA,
@@ -213,6 +213,27 @@ class WeighingController extends StateNotifier<WeighingState> {
   StreamSubscription<ScaleReading>? _weightSub;
   StreamSubscription<ScaleConnectionStatus>? _statusSub;
 
+  /// Intervalo máximo entre os dois Enter que finalizam o cupom (ver
+  /// [handleEnter]).
+  static const doubleEnterWindow = Duration(milliseconds: 700);
+
+  /// Quando foi o último Enter "sem ação" no papel contínuo — o primeiro
+  /// do par que finaliza o cupom.
+  DateTime? _lastIdleEnter;
+
+  /// Byte que pede o peso à balança no modo demanda (ENQ).
+  static const enq = 0x05;
+
+  /// Intervalo entre os pedidos de peso no modo demanda.
+  static const demandPollInterval = Duration(milliseconds: 250);
+
+  bool _demandMode = false;
+  /// Configuração do código de barras lida do banco ao abrir a tela
+  /// (ver [_loadSalesConfig]).
+  BarcodeConfigModel? _barcodeConfig;
+  bool _addingToReceipt = false;
+  Timer? _demandTimer;
+
   WeighingController({
     required ScaleService scaleService,
     required WeightStabilityService stabilityService,
@@ -248,7 +269,54 @@ class WeighingController extends StateNotifier<WeighingState> {
   Future<void> _loadSalesConfig() async {
     final salesMode = await _settingsRepository.getSalesMode();
     final employees = await _employeeRepository.getAll(onlyActive: true);
+    _demandMode = await _settingsRepository.getScaleDemandMode();
+    _barcodeConfig = await _settingsRepository.getBarcodeConfig();
+    if (!mounted) return;
     state = state.copyWith(salesMode: salesMode, employees: employees);
+  }
+
+  /// Toda mudança de estado reavalia o pedido de peso do modo demanda.
+  @override
+  set state(WeighingState value) {
+    super.state = value;
+    _syncDemandPolling();
+  }
+
+  /// Modo demanda (ver `SettingsRepository.getScaleDemandMode`): com a tela
+  /// de pesagem aberta, pede o peso à balança (05h) a cada
+  /// [demandPollInterval] (4x por segundo) — várias leituras seguidas são o
+  /// que permite à tela confirmar o peso como ESTÁVEL. Pausa ao imprimir.
+  void _syncDemandPolling() {
+    final s = super.state;
+    // Pede o peso 4x por segundo o tempo todo com a tela de pesagem
+    // aberta; só pausa enquanto imprime.
+    final shouldPoll = _demandMode &&
+        mounted &&
+        !s.isPrinting &&
+        _scaleService.currentStatus == ScaleConnectionStatus.conectada;
+
+    if (!shouldPoll) {
+      _demandTimer?.cancel();
+      _demandTimer = null;
+      return;
+    }
+    if (_demandTimer != null) return;
+
+    // Começo de um novo pedido: o último peso (do produto anterior)
+    // ficaria parado na tela como ESTÁVEL até a primeira resposta — e
+    // um Enter rápido imprimiria esse peso antigo.
+    _stabilityService.reset();
+    super.state = s.copyWith(
+      weightKg: 0,
+      scaleStatus: s.scaleStatus == ScaleDisplayStatus.estavel ||
+              s.scaleStatus == ScaleDisplayStatus.instavel
+          ? ScaleDisplayStatus.conectada
+          : s.scaleStatus,
+    );
+
+    void request() => _scaleService.sendBytes(const [enq]);
+    request();
+    _demandTimer = Timer.periodic(demandPollInterval, (_) => request());
   }
 
   static ScaleDisplayStatus _mapConnStatus(ScaleConnectionStatus status) =>
@@ -270,12 +338,11 @@ class WeighingController extends StateNotifier<WeighingState> {
   void _onWeightReading(ScaleReading reading) {
     if (_scaleService.currentStatus != ScaleConnectionStatus.conectada) return;
     final result = _stabilityService.evaluate(reading.kg);
-    state = state.copyWith(
-      weightKg: result.kg,
-      scaleStatus: result.stable
-          ? ScaleDisplayStatus.estavel
-          : ScaleDisplayStatus.instavel,
-    );
+    final status = result.stable ? ScaleDisplayStatus.estavel : ScaleDisplayStatus.instavel;
+    // Com a balança respondendo 4x por segundo, a maior parte das leituras
+    // repete o peso: não redesenha a tela à toa.
+    if (state.weightKg == result.kg && state.scaleStatus == status) return;
+    state = state.copyWith(weightKg: result.kg, scaleStatus: status);
   }
 
   /// Atualiza o campo de código/pesquisa e busca produtos
@@ -314,6 +381,83 @@ class WeighingController extends StateNotifier<WeighingState> {
     state = state.copyWith(quantidadeInput: '', clearLastError: true);
   }
 
+  /// Apaga o último dígito do campo em uso (quantidade, com produto por
+  /// unidade selecionado; código nos demais casos) — tecla Backspace.
+  void backspace() {
+    if (state.porUnidade) {
+      final q = state.quantidadeInput;
+      if (q.isEmpty) return;
+      state = state.copyWith(
+        quantidadeInput: q.substring(0, q.length - 1),
+        clearLastError: true,
+      );
+      return;
+    }
+    final code = state.codeInput;
+    if (code.isEmpty) return;
+    updateSearchTerm(code.substring(0, code.length - 1));
+  }
+
+  /// Limpa o que está sendo digitado ou, sem nada digitado, desfaz a
+  /// seleção do produto — tecla Esc.
+  void cancelInput() {
+    if (state.codeInput.isNotEmpty) {
+      clearInput();
+    } else if (state.quantidadeInput.isNotEmpty) {
+      clearQuantityInput();
+    } else if (state.selectedProduct != null) {
+      clearProduct();
+    }
+  }
+
+  /// Tecla Enter (teclado físico ou OK do teclado da tela), pensada para
+  /// operar só com um teclado numérico:
+  ///
+  /// 1. Com um código digitado: seleciona o produto. Se for vendido por
+  ///    unidade, a tela passa a pedir a quantidade.
+  /// 2. Com o produto pronto (peso estável, ou quantidade digitada):
+  ///    confirma a venda no modo configurado — imprime a etiqueta ou,
+  ///    no papel contínuo, adiciona o produto à lista do cupom.
+  ///
+  /// Retorna `true` quando a venda deve ser concluída pelo popup da
+  /// comanda (modo comanda), que é aberto pela tela.
+  ///
+  /// 3. No papel contínuo, sem produto selecionado e nada digitado: dois
+  ///    Enter seguidos (em até [doubleEnterWindow]) finalizam e imprimem
+  ///    o cupom. O Enter que adicionou o último produto não conta — um
+  ///    Enter a mais por engano depois de adicionar não imprime nada.
+  Future<bool> handleEnter() async {
+    if (state.isPrinting) return false;
+
+    final idleEnterAt = _lastIdleEnter;
+    _lastIdleEnter = null;
+
+    if (state.codeInput.trim().isNotEmpty) {
+      await confirmSelection();
+      return false;
+    }
+
+    if (state.selectedProduct == null) {
+      if (!state.canFinalizeReceipt) return false;
+      final now = DateTime.now();
+      if (idleEnterAt != null && now.difference(idleEnterAt) <= doubleEnterWindow) {
+        await finalizeReceipt();
+      } else {
+        _lastIdleEnter = now;
+      }
+      return false;
+    }
+    if (!state.canPrint) {
+      if (state.porUnidade && state.quantidade <= 0) {
+        state = state.copyWith(lastError: 'Digite a quantidade e aperte Enter.');
+      }
+      return false;
+    }
+    if (state.precisaComanda) return true;
+    await confirmSale();
+    return false;
+  }
+
   /// Confirma a seleção pelo teclado numérico: usa o código exato
   /// digitado ou, se houver uma única correspondência na busca,
   /// seleciona-a.
@@ -321,13 +465,19 @@ class WeighingController extends StateNotifier<WeighingState> {
     final term = state.codeInput.trim();
     if (term.isEmpty) return;
 
+    // Produto inativo (removido do cadastro pela rede ou pelo EXCLITEM)
+    // não pode ser vendido, mesmo digitando o código exato.
     final exact = await _productRepository.getByCodigo(term);
-    if (exact != null) {
+    if (exact != null && exact.ativo) {
       selectProduct(exact);
       return;
     }
     if (state.searchResults.length == 1) {
       selectProduct(state.searchResults.first);
+      return;
+    }
+    if (state.codeInput.trim() == term && state.searchResults.isEmpty) {
+      state = state.copyWith(lastError: 'Produto com código "$term" não encontrado.');
     }
   }
 
@@ -391,14 +541,24 @@ class WeighingController extends StateNotifier<WeighingState> {
   /// Modo papel contínuo: adiciona o produto pesado ao cupom em
   /// andamento (com o seu código de barras) e libera a tela para o
   /// próximo produto. Nada é impresso até [finalizeReceipt].
-  void addToReceipt() {
+  Future<void> addToReceipt() async {
     final product = state.selectedProduct;
-    if (product == null || !state.canPrint) return;
+    if (product == null || !state.canPrint || _addingToReceipt) return;
 
     final total = state.total;
     final valor = state.valorOperacao;
+    final porUnidade = state.porUnidade;
+    _addingToReceipt = true;
+    try {
+      // Lido do banco na hora, como na etiqueta: a configuração guardada
+      // ao abrir a tela podia ser o padrão (prefixo 21) no primeiro item.
+      _barcodeConfig = await _settingsRepository.getBarcodeConfig();
+    } finally {
+      _addingToReceipt = false;
+    }
+    if (!mounted || state.selectedProduct != product) return;
     final barcode = _barcodeService.build(
-      _ref.read(barcodeConfigProvider),
+      _barcodeConfig!,
       _barcodeInput(product, valor, total),
     );
     final item = ReceiptItem(
@@ -409,7 +569,7 @@ class WeighingController extends StateNotifier<WeighingState> {
       precoKg: product.preco,
       total: total,
       codigoBarras: barcode,
-      porUnidade: state.porUnidade,
+      porUnidade: porUnidade,
     );
 
     _stabilityService.reset();
@@ -585,7 +745,10 @@ class WeighingController extends StateNotifier<WeighingState> {
       final valor = state.valorOperacao;
       final now = DateTime.now();
       final uuid = const Uuid().v4();
-      final barcodeConfig = _ref.read(barcodeConfigProvider);
+      // Lido do banco na hora: o provider começa com o padrão (prefixo 21)
+      // até terminar de carregar, e a primeira etiqueta saía errada.
+      final barcodeConfig = await _settingsRepository.getBarcodeConfig();
+      _barcodeConfig = barcodeConfig;
       final barcode = _barcodeService.build(
         barcodeConfig,
         _barcodeInput(product, valor, total),
@@ -672,6 +835,8 @@ class WeighingController extends StateNotifier<WeighingState> {
 
   @override
   void dispose() {
+    _demandTimer?.cancel();
+    _demandTimer = null;
     _weightSub?.cancel();
     _statusSub?.cancel();
     super.dispose();
