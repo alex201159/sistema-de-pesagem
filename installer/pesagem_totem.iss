@@ -1,4 +1,4 @@
-; Instalador Windows do Sistema de Pesagem (Inno Setup 6).
+﻿; Instalador Windows do Sistema de Pesagem (Inno Setup 6).
 ; Gere com: powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
 
 #define AppName "Sistema de Pesagem"
@@ -41,16 +41,22 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 [Tasks]
 Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"
 Name: "autostart"; Description: "Iniciar o sistema junto com o Windows"; GroupDescription: "Inicialização:"
+Name: "printers"; Description: "Instalar drivers (Elgin L42 Pro, Epson TM-T20X, Zebra, Xprinter, balança CH340) e configurar as impressoras USB ligadas"; GroupDescription: "Impressoras:"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Runtime do Visual C++ ao lado do executável: o app abre mesmo em PCs
 ; sem o "Visual C++ Redistributable" instalado.
 Source: "{#RedistDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Drivers de impressoras e do adaptador da balança + script que os instala
+; e cria as impressoras nas portas USB.
+Source: "drivers\*"; DestDir: "{app}\drivers"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "setup_printers.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Desinstalar {#AppName}"; Filename: "{uninstallexe}"
+Name: "{group}\Configurar impressoras"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\setup_printers.ps1"""; IconFilename: "{sys}\shell32.dll"; IconIndex: 16
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
@@ -61,6 +67,7 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "PesagemTotem"; Flags: deletevalue
 
 [Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup_printers.ps1"""; StatusMsg: "Instalando drivers e configurando impressoras..."; Flags: runhidden waituntilterminated; Tasks: printers
 Filename: "{app}\{#AppExe}"; Description: "Abrir o {#AppName} agora"; Flags: nowait postinstall skipifsilent
 
 ; O banco de dados (Documentos\pesagem_totem.sqlite) não é apagado ao

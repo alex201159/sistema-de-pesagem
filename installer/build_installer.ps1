@@ -1,4 +1,4 @@
-# Compila o app em Release e gera o instalador Windows (Inno Setup 6).
+﻿# Compila o app em Release e gera o instalador Windows (Inno Setup 6).
 # Uso: powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1 [-SkipBuild]
 param([switch]$SkipBuild)
 
@@ -26,6 +26,29 @@ $redist = Join-Path $PSScriptRoot 'redist'
 New-Item -ItemType Directory -Force $redist | Out-Null
 foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
   Copy-Item "$env:WINDIR\System32\$dll" $redist -Force
+}
+
+# Drivers que vão junto no instalador, copiados do repositório de drivers
+# deste Windows (pacotes já assinados). Para incluir outro modelo, instale
+# o driver neste PC e acrescente o nome do .inf original na lista.
+$driverInfs = @(
+  'elgin',      # Elgin L42 Pro (etiqueta)
+  'ea6instmt',  # Epson TM-T20X e família TM-T (cupom 80 mm)
+  'zdesigner',  # Zebra ZDesigner (etiqueta)
+  'xprinter',   # Xprinter XP-370B e similares (etiqueta)
+  'ch341ser',   # adaptador USB-serial CH340/CH341 da balança
+  'ch343ser'    # adaptador USB-serial CH343
+)
+$drivers = Join-Path $PSScriptRoot 'drivers'
+if (Test-Path $drivers) { Remove-Item $drivers -Recurse -Force }
+New-Item -ItemType Directory -Force $drivers | Out-Null
+$repo = "$env:WINDIR\System32\DriverStore\FileRepository"
+foreach ($inf in $driverInfs) {
+  $src = Get-ChildItem $repo -Directory -Filter "$inf.inf_amd64_*" |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if (-not $src) { Write-Warning "Driver '$inf' não está instalado neste PC — fica fora do instalador."; continue }
+  Copy-Item $src.FullName (Join-Path $drivers $inf) -Recurse -Force
+  Write-Host "Driver incluído: $inf"
 }
 
 & $iscc "/DAppVersion=$version" (Join-Path $PSScriptRoot 'pesagem_totem.iss')
